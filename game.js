@@ -430,7 +430,7 @@ function popNest(t) {
 }
 
 function hurtPlayer(amt) {
-  if (now < invulnUntil) return;
+  if (now < invulnUntil || inSafeZone(player.x, player.y)) return;
   player.hp -= amt; hurtT = now;
   floatText(player.x + (Math.random() - .5) * 20, player.y - 34, '-' + amt, '#ff5a4a', 18);
   shake = Math.max(shake, 5);
@@ -647,6 +647,9 @@ function update(dt) {
     w.vx += (dx / d * sp - w.vx) * Math.min(1, dt * 3);
     w.vy += (dy / d * sp - w.vy) * Math.min(1, dt * 3);
     w.x += w.vx * dt + Math.sin(w.ph * 2.3) * 0.8; w.y += w.vy * dt + Math.cos(w.ph * 1.9) * 0.8;
+    // wasps can't get into the dam's safe zone either: they buzz around its edge
+    const zd = Math.hypot(w.x - DAM_X, w.y - DAM_Y), keep = damZone() + 10;
+    if (zd < keep) { w.x = DAM_X + (w.x - DAM_X) / (zd || 1) * keep; w.y = DAM_Y + (w.y - DAM_Y) / (zd || 1) * keep; }
     w.cd -= dt;
     if (!leaving && w.cd <= 0 && Math.hypot(w.x - player.x, w.y - (player.y - 6)) < 22) {
       w.cd = 1.1; hurtPlayer(WASP_DMG);
@@ -1248,8 +1251,8 @@ function drawDam() {
       ctx.restore();
     }
   }
-  if (darkness() > 0 && state.carry <= 0) {
-    ctx.strokeStyle = `rgba(255,214,120,${0.6 * darkness()})`; ctx.lineWidth = 3; ctx.setLineDash([4, 10]);
+  if (state.carry <= 0) {
+    ctx.strokeStyle = `rgba(255,214,120,${0.35 + 0.3 * darkness()})`; ctx.lineWidth = 3; ctx.setLineDash([4, 10]);
     ctx.beginPath(); ctx.arc(DAM_X, DAM_Y, damZone(), 0, 7); ctx.stroke(); ctx.setLineDash([]);
     ctx.font = '900 13px Trebuchet MS, sans-serif'; ctx.textAlign = 'center';
     ctx.lineWidth = 4; ctx.strokeStyle = '#1b1b3b';
@@ -1261,7 +1264,7 @@ function drawDam() {
     ctx.beginPath(); ctx.arc(DAM_X, DAM_Y, damZone() * pz, 0, 7); ctx.stroke(); ctx.setLineDash([]);
     ctx.font = '900 13px Trebuchet MS, sans-serif'; ctx.textAlign = 'center';
     ctx.lineWidth = 4; ctx.strokeStyle = '#1b3b20';
-    const lbl = darkness() > 0 ? 'DROP WOOD · SAFE ZONE' : 'DROP WOOD HERE';
+    const lbl = 'DROP WOOD · SAFE ZONE';
     ctx.strokeText(lbl, DAM_X, DAM_Y - damZone() - 8); ctx.fillStyle = '#7fffa0'; ctx.fillText(lbl, DAM_X, DAM_Y - damZone() - 8);
   }
   if (L > 0) {
