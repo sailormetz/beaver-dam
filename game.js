@@ -619,7 +619,8 @@ const VEH_BUILD = { trucker: 1500, harvester: 4000, gunner: 6000 }, VEH_UP = { t
 const vsize = kind => state.vsize[kind];
 const vehCost = kind => Math.round(VEH_BUILD[kind] * Math.pow(1.5, state.vsize[kind]));   // build (size 1), then ×1.5 a size
 const vehUpCost = (kind, l) => Math.round(VEH_UP[kind] * Math.pow(VEH_UP_G[kind], l));
-const crewOf = kind => VEH[kind].kits * Math.max(1, state.vsize[kind]);                  // kits it takes at its size
+// kits it takes: truck/harvester a full crew per size, the war wagon 6 more warriors every level (Lv1 6 … Lv10 60)
+const crewOf = kind => VEH[kind].kits * (kind === 'gunner' ? wwTier() : Math.max(1, state.vsize[kind]));
 const vehHp = kind => kind === 'gunner' ? WW[wwTier()].hp : Math.round(VEH[kind].hp * (1 + 0.1 * state.vlv[kind]) * Math.max(1, state.vsize[kind]));
 const truckBoost = (l = state.vlv.trucker) => 2 + 0.25 * l;                   // +200% carry per truck, +25% a level
 const harvPow = (l = state.vlv.harvester) => 1 + 0.2 * l;                     // chop damage ×
@@ -1147,7 +1148,7 @@ const VUP = [
   { kind: 'trucker', ic: '🚚', up: 'Cargo Racks', what: n => `+${Math.round(truckBoost() * n * 100)}% carry`, ds: l => `+${Math.round(truckBoost(l) * 100)}% carry per size · ${Math.round(TRUCK_HP * (1 + 0.1 * l))} HP per size` },
   { kind: 'harvester', ic: '🚜', up: 'Sharper Blades', what: n => `cuts ${harvTrees() * n} trees at once`, ds: l => `${Math.round(harvPow(l) * 100)}% chop power · ${harvTrees(l)} trees per size · ${Math.round(HARV_HP * (1 + 0.1 * l))} HP per size` },
   { kind: 'gunner', ic: '🪖', up: l => l + 1 < WW_MAX ? `Upgrade → ${WW[wwTier(l + 1)].nm}` : 'Starbreaker Dreadnought', what: () => `${WW[wwTier()].w} · ${WW[wwTier()].dps} dmg/s`,
-    ds: l => `Lv${wwTier(l)} ${WW[wwTier(l)].nm}: ${WW[wwTier(l)].dps} dmg/s · ${WW[wwTier(l)].hp} HP` },
+    ds: l => `Lv${wwTier(l)} ${WW[wwTier(l)].nm}: ${WW[wwTier(l)].dps} dmg/s · ${WW[wwTier(l)].hp} HP · crew ${6 * wwTier(l)}` },
 ];
 const vehCards = VUP.map(v => {
   const el = document.createElement('div');
@@ -1163,14 +1164,19 @@ const vehCards = VUP.map(v => {
 });
 const vehNote = document.createElement('div');
 vehNote.className = 'famHint';
-vehNote.textContent = 'Truck and harvester: each size needs another full crew (truck 4 kits, harvester 8) and works like one more vehicle; crews come from resting kits, then workers, then warriors. The war wagon takes warriors first. A wreck kills the crew and drops it a size (the war wagon is lost, but keeps its level for a rebuild).';
+vehNote.textContent = 'Truck and harvester: each size needs another full crew (truck 4 kits, harvester 8) and works like one more vehicle; crews come from resting kits, then workers, then warriors. The war wagon takes warriors first and needs 6 more crew every level. A wreck kills the crew and drops it a size (the war wagon is lost, but keeps its level for a rebuild).';
 secVeh.appendChild(vehNote);
 function buyVehUp(v) {
   const l = state.vlv[v.kind];
   if (l >= vehMaxLv(v.kind) || !state.vsize[v.kind] || !inSafeZone(player.x, player.y)) return;
   const c = vehUpCost(v.kind, l);
   if (state.wood < c) return;
+  // the war wagon's next machine needs 6 more warriors aboard: if it's out, they climb in now
+  const out = v.kind === 'gunner' && vehicles.find(o => o.kind === 'gunner'), V = VEH[v.kind];
+  let extra = [];
+  if (out) { extra = crewPool('gunner').slice(0, V.kits); if (extra.length < V.kits) return nag(`🪖 The ${WW[wwTier(l + 1)].nm} needs ${V.kits} more kits (or park it first)`); }
   state.wood -= c; state.vlv[v.kind]++;
+  for (const b of extra) { state.fam[b.job]--; state.fam.gunner++; b.job = 'gunner'; b.target = null; b.hauling = false; out.kits.push(b); }
   for (const t of vehicles) if (t.kind === v.kind) t.hp = Math.min(vehHp(v.kind), t.hp + vehHp(v.kind) * 0.1);
   if (v.kind === 'gunner') { floatText(player.x, player.y - 50, `🪖 WAR WAGON → ${WW[wwTier()].nm.toUpperCase()}!`, '#ffe08a', 20); for (const t of vehicles) if (t.kind === 'gunner') t.hp = vehHp('gunner'); }
   else floatText(player.x, player.y - 50, `${v.ic} ${v.up} Lv${state.vlv[v.kind]}!`, '#ffe08a', 18);
@@ -1216,7 +1222,7 @@ function refreshVeh(safeNow) {
     const l = state.vlv[v.kind], maxed = l >= vehMaxLv(v.kind), c = vehCost(v.kind), szMax = sz >= vehSizeMax(v.kind), ww = v.kind === 'gunner';
     el.classList.toggle('out', !!t); el.classList.toggle('none', !sz);
     el.querySelector('.vNm').innerHTML = `${V.nm[0].toUpperCase() + V.nm.slice(1)} ${!sz ? '<i>not built</i>' : ww ? `<i>Lv${wwTier()} ${WW[wwTier()].nm}</i>` : `<i>Size ${sz}</i>`}`;
-    el.querySelector('.vDs').textContent = sz ? `Crew of ${crewOf(v.kind)} ${ww ? 'warriors' : 'kits'} · ${v.what(sz)}` : ww ? `Drives beside you and blasts every foe in range. Needs 6 warriors. Turns into a new machine every level, up to Lv10.` : v.kind === 'trucker' ? `Follows you and multiplies your pouch. Needs ${V.kits} kits.` : `Drives ahead of you and mows down trees. Needs ${V.kits} kits.`;
+    el.querySelector('.vDs').textContent = sz ? `Crew of ${crewOf(v.kind)} ${ww ? 'warriors' : 'kits'} · ${v.what(sz)}` : ww ? `Drives beside you and blasts every foe in range. Needs 6 warriors, and 6 more every level. Turns into a new machine every level, up to Lv10.` : v.kind === 'trucker' ? `Follows you and multiplies your pouch. Needs ${V.kits} kits.` : `Drives ahead of you and mows down trees. Needs ${V.kits} kits.`;
     el.querySelector('.vSt').textContent = !sz ? '' : t ? (t.down ? '🔧 repairing' : '✅ out') : '🅿️ parked';
     const crew = el.querySelector('.vCrew');
     crew.textContent = t ? `🏠 Park (${t.kits.length} kits rest)` : `▶ Crew it (${crewOf(v.kind)} kits)`;
@@ -1229,7 +1235,7 @@ function refreshVeh(safeNow) {
     ub.querySelector('.ds').textContent = maxed ? `${v.ds(l)} · MAXED` : `${v.ds(l)} → ${v.ds(l + 1)}`;
     ub.querySelector('.cost').textContent = maxed ? '—' : '🪵' + fmt(vehUpCost(v.kind, l));
     ub.style.display = sz ? '' : 'none';
-    ub.disabled = maxed || state.wood < vehUpCost(v.kind, l) || !safeNow;
+    ub.disabled = maxed || state.wood < vehUpCost(v.kind, l) || !safeNow || (ww && !!t && movable < V.kits);
   });
 }
 function buyGear(i) {
