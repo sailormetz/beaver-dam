@@ -1,0 +1,5 @@
+#!/bin/sh
+# Bump the cache-busting version on game.js so browsers fetch the new code after each deploy.
+v=$(date +%s)
+sed -i '' -E "s/game\.js\?v=[0-9]+/game.js?v=$v/" index.html
+git add index.html

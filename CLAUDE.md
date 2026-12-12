@@ -1,0 +1,93 @@
+# Dam Beaver: notes for working on this project
+
+A "stupid, mindless" 2D browser game: a beaver chomps an infinite procedural forest, hauls wood to dams, grows a family and fends off wasps, wolves and eagles. The player-facing rules are in `README.md`. This file covers how the code works and how to change it safely.
+
+- Live: https://sailormetz.github.io/beaver-dam/ (GitHub Pages, `main` branch, repo root)
+- Repo: `sailormetz/beaver-dam` (public)
+
+## Files
+
+- `index.html`: all CSS, the HUD (day/night ring, stash, tree and family count, HP and carry bars), the Family & Upgrades `#panel`, the `#build` menu and the help line. It loads `game.js?v=<timestamp>`.
+- `game.js`: the whole game in one IIFE (about 2,000 lines), plain Canvas 2D. There is no build step, framework or dependency.
+- `README.md`: player-facing mechanics. Keep it in step when gameplay changes.
+- `scripts/pre-commit`: the cache-busting hook (see Deploying).
+
+## Running and testing locally
+
+- Serve the folder with `python3 -m http.server 5178` (`.claude/launch.json` has a `beaver` config for the browser pane), then open http://localhost:5178/.
+- `?reset` wipes the save (cookies and localStorage) and starts a fresh game.
+- `window.__beaver` is a debug hook. It exposes `state`, `player`, `buy`, `UPS`, `buddies`, `wolves`, `eagles`, `wasps`, `canals`, `outposts`, `assign`, `placeOutpost`, `canalSpot`, `outpostSpot`, `damAt`, `inSafeZone`, `eagleTerritory`, `treeAt`, `biome`, `terrain` and more. Tests are done by driving this from the browser console: teleport `player.x/y`, set `state.wood`, set `state.cycle` (≥60 is night), push fake `buddies`, and so on.
+- The game saves on `beforeunload`, so a cookie you write by hand gets overwritten on reload. Use `?reset` or edit `state` live instead.
+- Check phones at 375×812: touch uses a floating joystick, and the panel and build menu share the bottom of the screen.
+
+## Deploying
+
+Run `git commit` then `git push` to `main`. Pages updates in about a minute.
+
+- Pages serves files with `max-age=600`, so `index.html` loads `game.js?v=N`. The pre-commit hook bumps `N` to the current Unix time on every commit, so players get the new code right away.
+- The hook isn't installed by cloning. Install it with:
+
+  ```bash
+  cp scripts/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+  ```
+
+- To confirm a deploy, poll `curl -s "https://sailormetz.github.io/beaver-dam/game.js?v=$RANDOM" | grep -q "<new symbol>"`.
+
+## Saving (do not break players' saves)
+
+- **Cookie `db_save`**: URI-encoded JSON of `wood, carry, total, felledCount, lv{teeth,carry,jaw,speed,spear,timber,dam}, hp, cycle, buddyMode, fam{idle,worker,warrior}, mates, mate{st,x,y,t}, px, py`. Keep it small, because cookies ride along on every request.
+- **localStorage `db_forest`**: the felled-tree map, one 256-bit bitmap per 16×16-cell chunk, base64-encoded (`encodeFelled`/`decodeFelled`). Felled trees never grow back.
+- **localStorage `db_build`**: `{c: ['cx,cy', ...] canal cells, d: [[cx,cy,lv,pdx,pdy], ...] built dams}`. It's written only when `buildDirty` is set.
+- **Cookie `db_build_open`**: whether the build menu is open.
+- **When to save**: every 4s, plus `beforeunload`, `pagehide` and `visibilitychange`.
+- **Migrations live in `load()`**: old `lv.buddy` becomes workers, the legacy `db_felled` cookie and the `dambeaver` localStorage key are read, and old `db_build` dams without a level load as Lv1. Always add a migration when renaming or removing saved fields.
+
+## World model
+
+- **Grid and seed:** `CELL = 56` px grid. Everything procedural is a pure function of cell coords via `hash(x, y, seed)` and value noise `vnoise`, so nothing about the world is stored except player changes (felled trees, canals, dams).
+- **River:** runs north–south, centred on `riverXf(cy)`. `isWater(cx, cy)` is true for the river (±1 cell), canals, and any dam's pond (`inPond`).
+- **Trees:** `treeAt(cx, cy)` returns a tree for about 62% of cells (`hash > 0.62` cells stay empty). The six `TYPES` (Sapling → Ancient) unlock with distance from the dam, and there are none in water, on cliffs, in the spawn clearing or on felled cells.
+- **Cliffs:** `terrain`/`isCliff` (memoised) are impassable and get denser with distance. `cliffPush` handles collision.
+- **Biomes:** purely visual (`biome`, `pickBiome`, `groundCol`, `treeLook`): N snowy, E pines, S marsh/willows, W autumn. They blend in from about 18 to 90 cells out, and stats never change.
+- **Camera:** `ZOOM = 0.82`, with `VW()/VH()` giving the world-space viewport. Sprites are y-sorted each frame. Night is drawn as a separate darkness canvas, with light holes cut using `destination-out`.
+
+## Core systems in `game.js` (search for the `// ----------` section headers)
+
+- **Player:** `update()` handles movement (keys, mouse-hold, touch joystick), auto-chomp of trees in reach, carry and deposit, and healing.
+  - Speed = 170 × 1.08^Zoomies × `SWIM` (1.6) in water × `weightMult()`.
+  - The weight slowdown runs up to −45% at a full pouch, and Thicc Tail lowers it toward −30%.
+- **Wood:** felling adds to `state.carry` up to `cap()`, and the excess spills. Entering any dam's ring deposits it into `state.wood` (the stash) × `damMult(dam lv)`. Upgrades and builds are paid from the stash.
+- **Upgrades (`UPS`):**
+  - The panel shows teeth, carry, jaw, speed, spear, timber and dam.
+  - Price is `cost(u, l) = ceil(base × g^l)`.
+  - **"Grow the Dam" acts on the dam you're standing in** (`curDam()`/`lvOf(u)`). The home dam's level is `state.lv.dam`, and a built dam's level is `outposts[i].lv`.
+  - The panel (`#panel`) can only be open inside a safe zone. It opens from the 🛠️ button under each dam or with U, and `refreshUI` closes it when you leave the ring.
+- **Dams:**
+  - `allDams()` returns the home dam at cell (0,0) plus `outposts`. Every dam is identical in function. Its safe ring is `damZone(lv)`, and its pond grows with its level along its direction `pd`. The home dam's pond goes north; a built dam's pond follows the canal, on the side away from the river.
+  - Each dam is a wood drop-off, a heal spot, a no-enemy zone (`pushOutOfZones`) and an upgrade spot. It also has SLEEP/WORK/UPGRADES buttons (`buddyIcons`), which are canvas buttons hit-tested by `iconAt`.
+  - Fish capacity is `popCap() = 2 + 6 × (sum of all dam levels)`.
+- **Build menu (`#build`, B):**
+  - **Canal digging** (C) is a toggle. While on, every dry cell the player stands on that touches water becomes canal, at `CANAL_COST` = 100 each. Crossing a corner digs an extra connecting cell. Digging switches itself off at 0 wood or when the menu closes.
+  - **New dam** (V) goes on the nearest dug canal cell, ≥12 cells from other dams, and costs 2000 × 1.8^n.
+- **Family:**
+  - Kits are counted by job in `state.fam` and live as objects in `buddies` (rebuilt by `syncBuddies`).
+  - Jobs: `idle` rests at the nearest dam, `worker` chomps trees near the player, `warrior` runs `warriorAI`. `assign(job, ±1)` moves one kit between jobs.
+  - Global `state.buddyMode` is 'work' or 'sleep'; sleep sends everyone home.
+  - Knocked-out kits (`down`) go home and recover in daylight.
+- **Female / births:**
+  - `state.mate.st` goes from 'wild' (pink ♀ edge arrow; spawns farther out each time, `state.mates`) to 'follow' (after you touch her) to 'nest' (inside any dam ring).
+  - She nests for `GESTATION` = 120s, but only while `famRoom() >= 2`. Then `birth()` adds 2 idle kits, she walks off and a new one spawns.
+- **Wasps:** about 2.5% of non-sapling trees have nests (`hasNest`). Chomping one spawns 3–5 wasps that chase for 10s at 5 damage per sting. Warriors swat them.
+- **Day/night:** `CYCLE` = 120s (60 day, 60 night), stored in `state.cycle`. At nightfall `spawnPack()` sends 3 wolves, plus 1 per 6 family members: 120 HP, 15 per bite, lunges, slowed to 0.7× in water, flee at dawn.
+- **Eagles:**
+  - Active day and night. `eagleTerritory(kx, ky)` places at most one per 20×20-cell chunk: none within about 22 cells of home, and more likely farther out. Territories overlapping a dam ring are skipped.
+  - States: `circle` → `hunt` (a beaver comes within `EAGLE_AGGRO`) → `dive` (25 damage) → `perch` (0.7s on the ground) → `climb` → `hunt`.
+  - They give up past `EAGLE_LEASH` from their territory or at a safe zone. They have 260 HP and can only be speared while low (`alt < 0.5`), so warriors guard the eagle's target while it's high. A killed territory stays empty for 4 minutes (`deadEagles`, not saved).
+- **Damage:** `hurtPlayer` does nothing inside a safe zone or while invulnerable. `faint()` sends you to the nearest dam with full HP, 2.5s of invulnerability and no loss of progress. `hurtBeaver(t, amt)` routes damage to the player or a kit.
+
+## Conventions and preferences
+
+- Keep it one HTML file plus one JS file, with no dependencies and no build step.
+- The owner asks for features one at a time and plays mostly on a **phone** (mobile Chrome). Every UI change must work on touch and at 375px wide, with big tap targets.
+- Balance is meant to be challenging. When adding an enemy or cost, state its numbers relative to the existing ones (e.g. eagles are tougher than wolves).
+- After each change: test it in the browser via `window.__beaver`, update `README.md` if mechanics changed, commit, push, and confirm the live `game.js` contains the change.

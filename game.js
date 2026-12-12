@@ -76,7 +76,7 @@ function pondDir(cx, cy) {
   return [0, -1];
 }
 
-// ---------- terrain: cliffs (impassable) and tall grass (-50% speed) ----------
+// ---------- terrain: cliffs (impassable) ----------
 // Both get denser the farther you are from the dam, ramping up alongside the tree tiers
 // (nothing within 10 cells of the dam, full density by ~120 cells where ancient trees live).
 function vnoise(x, y, sd) {

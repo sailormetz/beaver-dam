@@ -7,7 +7,7 @@ Play: https://sailormetz.github.io/beaver-dam/
 - Desktop: WASD / arrows, 1-7 to buy upgrades, Q / E to make a kit a worker / warrior, U to open the Family & Upgrades panel, B for the build menu (C toggles canal digging, V new dam)
 - Phone: hold & drag anywhere to steer
 - The fuller your pouch, the slower you waddle (up to -45% when full; Thicc Tail lowers that to a -30% floor).
-- Watch out for wasp nests (~2% of trees). Chomp one and a swarm chases you for 10s. You have 100 HP; each sting is 5. Heal at the dam. Faint and you just wake up at the dam with everything you had.
+- Watch out for wasp nests (~2% of trees). Chomp one and a swarm chases you for 10s. You have 100 HP; each sting is 5. Heal at any dam. Faint and you just wake up at the nearest dam with everything you had.
 - **Grow your family.** A female beaver waits somewhere in the wild (follow the pink ♀ arrow). Reach her and she follows you home; once she's at the dam she nests for a day (2 min) and has 2 kits, then wanders off and a new female appears, a bit farther out each time.
 - Kits need fish: you start with room for 2 kits, and every dam level at any dam adds room for 6 more (like houses in Age of Empires). If the dam is full, the female waits until you grow it.
 - Give kits jobs in the Family panel: 🪓 workers chomp trees near you, 🗡️ warriors carry wooden spears, escort you, swat wasps and fight wolves (Sharper Spears upgrades their jab). Unassigned kits rest at the dam.
