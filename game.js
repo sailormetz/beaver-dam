@@ -221,7 +221,7 @@ function updateHarvester(t, harvs, sp, fromP, dt) {
   // the cutter at the front chops up to HARV_TREES trees in reach
   t.chompT = (t.chompT || 0) - dt;
   if (t.chompT <= 0 && !t.full) {
-    const sz = Math.max(1, state.vsize.harvester), sc = vehScale(t);
+    const sz = t.step || 1, sc = vehScale(t);
     const fx = t.x + Math.cos(t.a) * 38 * sc, fy = t.y + Math.sin(t.a) * 38 * sc;
     const near = nearbyTrees(fx, fy, harvReach() * (1 + 0.3 * (sz - 1))).slice(0, harvTrees() * sz); // each size cuts like one more harvester
     if (near.length) {
@@ -244,7 +244,7 @@ function wwTargets(x, y, r) {
 }
 const footY = f => f.y - 10 - (f.alt || 0) * 70; // where a shot lands on a foe (eagles fly high)
 function updateWarWagon(t, dt) {
-  const tier = wwTier(), W = WW[tier], sc = vehScale(t);
+  const tier = t.step || 1, W = WW[tier], sc = vehScale(t);
   t.gunCd = (t.gunCd || 0) - dt; t.hatchCd = (t.hatchCd || 0) - dt; t.beam = Math.max(0, (t.beam || 0) - dt); t.recoil = Math.max(0, (t.recoil || 0) - dt * 5);
   if (t.ta === undefined) t.ta = t.a;
   const foes = wwTargets(t.x, t.y, wwRange(tier));
@@ -607,7 +607,12 @@ const WW = [null,
   { nm: 'Starbreaker Dreadnought', w: 'sweeping orbital laser',       dps: 1150, hp: 5500, cd: 0.1,  k: 'laser' },
 ];
 const WW_MAX = WW.length - 1;
-const wwTier = (l = state.vlv.gunner) => Math.min(WW_MAX, 1 + l);
+// unlocked = the biggest size / highest level you've bought; step = how many crews are aboard right now (0 = parked).
+// You crew any step from 1 up to what's unlocked, one full crew of free kits at a time, so a size-3 truck can run as size 1.
+const vehOut = kind => vehicles.find(o => o.kind === kind);
+const unlocked = kind => kind === 'gunner' ? (state.vsize.gunner ? Math.min(WW_MAX, 1 + state.vlv.gunner) : 0) : state.vsize[kind];
+const vstep = kind => { const t = vehOut(kind); return t ? t.step : 0; };
+const wwTier = l => l === undefined ? (vstep('gunner') || unlocked('gunner') || 1) : Math.min(WW_MAX, 1 + l); // no arg: the machine running now
 const wwRange = (tier = wwTier()) => 320 + 15 * tier;
 const vehMaxLv = kind => kind === 'gunner' ? WW_MAX - 1 : VEH_MAX;      // the war wagon's Lv0–9 shows as Lv1–10
 const vehSizeMax = kind => kind === 'gunner' ? 1 : VEH_SIZE_MAX;        // one war wagon, no sizes
@@ -620,16 +625,16 @@ const vsize = kind => state.vsize[kind];
 const vehCost = kind => Math.round(VEH_BUILD[kind] * Math.pow(1.5, state.vsize[kind]));   // build (size 1), then ×1.5 a size
 const vehUpCost = (kind, l) => Math.round(VEH_UP[kind] * Math.pow(VEH_UP_G[kind], l));
 // kits it takes: truck/harvester a full crew per size, the war wagon 6 more warriors every level (Lv1 6 … Lv10 60)
-const crewOf = kind => VEH[kind].kits * (kind === 'gunner' ? wwTier() : Math.max(1, state.vsize[kind]));
-const vehHp = kind => kind === 'gunner' ? WW[wwTier()].hp : Math.round(VEH[kind].hp * (1 + 0.1 * state.vlv[kind]) * Math.max(1, state.vsize[kind]));
+const crewOf = (kind, st = vstep(kind) || 1) => VEH[kind].kits * st;
+const vehHp = (kind, st = vstep(kind) || 1) => kind === 'gunner' ? WW[st].hp : Math.round(VEH[kind].hp * (1 + 0.1 * state.vlv[kind]) * st);
 const truckBoost = (l = state.vlv.trucker) => 2 + 0.25 * l;                   // +200% carry per truck, +25% a level
 const harvPow = (l = state.vlv.harvester) => 1 + 0.2 * l;                     // chop damage ×
 const harvTrees = (l = state.vlv.harvester) => HARV_TREES + Math.floor(l / 2); // trees per chop
 const harvReach = (l = state.vlv.harvester) => HARV_REACH + 4 * l;
-const vehScale = t => t.kind === 'gunner' ? 1 + 0.035 * (wwTier() - 1) : 1 + 0.16 * (Math.max(1, state.vsize[t.kind]) - 1); // bigger vehicles look bigger
+const vehScale = t => t.kind === 'gunner' ? 1 + 0.035 * ((t.step || wwTier()) - 1) : 1 + 0.16 * ((t.step || 1) - 1); // bigger vehicles look bigger
 const vehicles = []; // { kind, x, y, a, hp, down, kits: [buddies], nav, walk, moving }
 // the truck counts once per size (a size-2 truck carries like two of the old trucks)
-const activeTrucks = () => state.buddyMode === 'work' && vehicles.some(t => t.kind === 'trucker' && !t.down) ? state.vsize.trucker : 0;
+const activeTrucks = () => { const t = state.buddyMode === 'work' && vehicles.find(o => o.kind === 'trucker' && !o.down); return t ? t.step : 0; };
 const cap = () => Math.round(carryCap(state.lv.carry) * (1 + truckBoost() * activeTrucks()));
 const isFull = () => state.carry >= cap() - 0.001;
 // Weight slowdown: based on how full the pouch is (carry / capacity), not raw wood, so it stays
@@ -898,23 +903,21 @@ function syncBuddies() {
   }
 }
 syncBuddies();
-// Put the crew back in its vehicle on load. Saves from when you could own several trucks or harvesters:
-// they merge into one, one size per vehicle (crewed ones too). If its crew is short, resting kits top it up,
-// otherwise it waits parked and the crew rests.
+// Put the crew back in its vehicle on load: as many full crews as it has aboard (up to what's unlocked), the rest rest.
+// Saves from when you could own several trucks or harvesters merge into one, one size per old vehicle.
 function syncVehicles() {
   vehicles.length = 0;
   for (const kind in VEH) {
-    const tk = buddies.filter(b => b.job === kind);
-    state.vsize[kind] = Math.min(vehSizeMax(kind), Math.max(state.vsize[kind], Math.floor(tk.length / VEH[kind].kits)));
-    if (!tk.length) continue;
-    const need = crewOf(kind), idle = buddies.filter(b => b.job === 'idle');
-    while (tk.length < need && idle.length) { const b = idle.pop(); b.job = kind; state.fam.idle--; state.fam[kind]++; tk.push(b); }
-    if (tk.length >= need) makeVehicle(kind, tk.splice(0, need), DAM_X + 120 + vehicles.length * 40, DAM_Y + 40);
-    for (const b of tk) { b.job = 'idle'; state.fam[kind]--; state.fam.idle++; } // short crew or leftovers rest
+    const tk = buddies.filter(b => b.job === kind), K = VEH[kind].kits;
+    state.vsize[kind] = Math.min(vehSizeMax(kind), Math.max(state.vsize[kind], Math.floor(tk.length / K)));
+    const st = Math.min(unlocked(kind), Math.floor(tk.length / K));
+    if (st >= 1) makeVehicle(kind, tk.splice(0, st * K), DAM_X + 120 + vehicles.length * 40, DAM_Y + 40);
+    for (const b of tk) { b.job = 'idle'; state.fam[kind]--; state.fam.idle++; } // leftovers rest
   }
 }
 function makeVehicle(kind, kits, x, y) {
-  const t = { truck: true, kind, x, y, a: 0, hp: vehHp(kind), down: false, kits, walk: 0, moving: false, chompT: 0, chomp: 0 };
+  const st = Math.max(1, Math.floor(kits.length / VEH[kind].kits));
+  const t = { truck: true, kind, step: st, x, y, a: 0, ta: 0, hp: vehHp(kind, st), down: false, kits, walk: 0, moving: false, chompT: 0, chomp: 0 };
   for (const b of kits) { b.job = kind; b.target = null; b.hauling = false; b.x = x; b.y = y; }
   vehicles.push(t);
   return t;
@@ -922,7 +925,7 @@ function makeVehicle(kind, kits, x, y) {
 syncVehicles();
 // Move one kit into a job ('worker' | 'warrior' | 'idle'). Takes an idle kit first, else one from the other job.
 function assign(job, dir) {
-  if (isVehJob(job)) return assignVehicle(job, dir);
+  if (isVehJob(job)) return vehStep(job, dir);
   let from;
   if (dir < 0) { if (!state.fam[job]) return; from = job; job = 'idle'; }
   else { if (!state.fam.idle) return nag('🍼 No free kits: tap − on another job first'); from = 'idle'; }
@@ -937,56 +940,74 @@ function assign(job, dir) {
   refreshUI(); save();
 }
 
-// Crew the vehicle with its kits (resting ones first, then workers, then warriors), or park it and send them to rest.
-const crewPool = (kind) => {
-  const order = kind === 'gunner' ? { warrior: 0, idle: 1, worker: 2 } : { idle: 0, worker: 1, warrior: 2 };
-  return buddies.filter(b => b.job in order).sort((p, q) => (order[p.job] - order[q.job]) || (p.down - q.down) || (inSafeZone(q.x, q.y) - inSafeZone(p.x, p.y)));
-};
+// Crews only ever come from free (resting) kits: to crew a vehicle, free kits from other jobs with − first.
+const crewPool = () => buddies.filter(b => b.job === 'idle').sort((p, q) => (p.down - q.down) || (inSafeZone(q.x, q.y) - inSafeZone(p.x, p.y)));
 const nag = (msg) => { if (now - lockNag > 1.5) { lockNag = now; floatText(player.x, player.y - 44, msg, '#ffd678', 15); } };
-const vehLabel = kind => kind === 'gunner' ? `Lv${wwTier()} ${WW[wwTier()].nm}` : `size-${state.vsize[kind]} ${VEH[kind].nm}`;
+const stepName = (kind, st) => kind === 'gunner' ? `Lv${st} ${WW[st].nm}` : `size ${st} ${VEH[kind].nm}`;
+const vehLabel = kind => stepName(kind, vstep(kind) || unlocked(kind) || 1);
+const vehLast = {}; // the step it ran at before you parked it (R/T/Y sends it back out at that)
+// + puts one more full crew of free kits aboard (sending it out at step 1); − sends one crew home (parking it from step 1).
+function vehStep(kind, d, quiet) {
+  const V = VEH[kind], max = unlocked(kind);
+  let t = vehOut(kind);
+  const cur = t ? t.step : 0;
+  if (d < 0) {
+    if (!t) return;
+    if (cur <= 1) return assignVehicle(kind, -1);
+    const off = t.kits.splice(t.kits.length - V.kits, V.kits), f = t.hp / vehHp(kind);
+    off.forEach((b, i) => { b.job = 'idle'; b.down = false; b.hp = maxHpOf(b); b.x = t.x + (i - off.length / 2) * 12; b.y = t.y + 14; });
+    state.fam[kind] -= off.length; state.fam.idle += off.length;
+    t.step--; t.hp = f * vehHp(kind);
+    if (!quiet) floatText(t.x, t.y - 44, `${V.ic} down to ${stepName(kind, t.step)} · ${off.length} kits freed`, '#fff3a0', 15);
+    refreshUI(); save(); return;
+  }
+  if (!max) return nag(`${V.ic} Build a ${V.nm} first (Vehicles, at a dam)`);
+  if (cur >= max) return nag(kind === 'gunner' ? `🪖 Lv${max} is the highest you've unlocked` : `${V.ic} Size ${max} is the biggest you've built`);
+  const kits = crewPool().slice(0, V.kits);
+  if (kits.length < V.kits) return nag(`🍼 ${stepName(kind, cur + 1)} needs ${V.kits} free kits (${state.fam.idle} free): tap − on another job first`);
+  for (const b of kits) { state.fam.idle--; state.fam[kind]++; }
+  if (!t) {
+    const x = kits.reduce((a, b) => a + b.x, 0) / kits.length, y = kits.reduce((a, b) => a + b.y, 0) / kits.length;
+    t = makeVehicle(kind, kits, x, y); t.ta = t.a;
+    if (!quiet) floatText(t.x, t.y - 44, kind === 'gunner' ? `🪖 ${WW[1].nm.toUpperCase()} ROLLS OUT!` : kind === 'trucker' ? `🚚 TRUCK OUT! +${Math.round(truckBoost() * 100)}% carry` : '🚜 HARVESTER OUT! Clears the way ahead', '#9be3ff', 18);
+    for (let i = 0; i < 12; i++) chip(t.x + (Math.random() - .5) * 50, t.y - 6, i % 2 ? '#d94c3a' : '#ffd23f');
+  } else {
+    const f = t.hp / vehHp(kind);
+    for (const b of kits) { b.job = kind; b.target = null; b.hauling = false; t.kits.push(b); }
+    t.step++; t.hp = f * vehHp(kind);
+    if (!quiet) floatText(t.x, t.y - 44, kind === 'gunner' ? `🪖 → ${WW[t.step].nm.toUpperCase()}!` : `${V.ic} ${V.nm.toUpperCase()} → SIZE ${t.step}`, '#9be3ff', 17);
+  }
+  refreshUI(); save();
+}
+// Park it (all crews rest), or send it back out at the step it last ran at, as far as your free kits go.
 function assignVehicle(kind, dir) {
-  const V = VEH[kind], t = vehicles.find(o => o.kind === kind);
+  const V = VEH[kind], t = vehOut(kind);
   if (dir < 0) {
     if (!t) return;
+    vehLast[kind] = t.step;
     vehicles.splice(vehicles.indexOf(t), 1);
     const N = t.kits.length;
     t.kits.forEach((b, i) => { b.job = 'idle'; b.down = false; b.hp = maxHpOf(b); b.x = t.x + (i - N / 2) * 12; b.y = t.y + 10; });
     state.fam[kind] -= N; state.fam.idle += N;
-    floatText(t.x, t.y - 40, `🏠 ${V.nm} parked (still yours), ${N} kits resting`, '#fff3a0', 14);
+    floatText(t.x, t.y - 40, `🏠 ${V.nm} parked (still yours), ${N} kits free`, '#fff3a0', 14);
     refreshUI(); save(); return;
   }
-  if (t) return; // already out
-  if (!state.vsize[kind]) return nag(`${V.ic} Build a ${V.nm} first (Vehicles, at a dam)`);
-  const N = crewOf(kind), pool = crewPool(kind);
-  if (pool.length < N) return nag(`${V.ic} Your ${vehLabel(kind)} needs ${N} kits`);
-  const kits = pool.slice(0, N);
-  for (const b of kits) { state.fam[b.job]--; state.fam[kind]++; }
-  const x = kits.reduce((a, b) => a + b.x, 0) / N, y = kits.reduce((a, b) => a + b.y, 0) / N;
-  const nt = makeVehicle(kind, kits, x, y);
-  if (kind === 'gunner') { nt.ta = nt.a; floatText(nt.x, nt.y - 44, `🪖 ${WW[wwTier()].nm.toUpperCase()} ROLLS OUT!`, '#ffb3a0', 18); }
-  else floatText(nt.x, nt.y - 44, kind === 'trucker' ? `🚚 TRUCK OUT! +${Math.round(truckBoost() * state.vsize.trucker * 100)}% carry` : '🚜 HARVESTER OUT! Clears the way ahead', '#9be3ff', 18);
-  for (let i = 0; i < 12; i++) chip(nt.x + (Math.random() - .5) * 50, nt.y - 6, i % 2 ? '#d94c3a' : '#ffd23f');
-  refreshUI(); save();
+  if (t) return;
+  const want = Math.min(unlocked(kind), vehLast[kind] || unlocked(kind));
+  vehStep(kind, 1);
+  for (let i = 1; i < want && vehOut(kind) && state.fam.idle >= V.kits; i++) vehStep(kind, 1, true);
 }
-// Build the vehicle (size 1) or make it bigger. At a dam. If it's out, the bigger crew must be there too.
+// Build the vehicle or unlock the next size, at a dam. Unlocking takes no kits: crew the extra size with + when you want it.
 function buyVehSize(kind) {
-  const V = VEH[kind], sz = state.vsize[kind], c = vehCost(kind), t = vehicles.find(o => o.kind === kind);
+  const V = VEH[kind], sz = state.vsize[kind], c = vehCost(kind);
   if (sz >= vehSizeMax(kind)) return;
   if (!inSafeZone(player.x, player.y)) return nag(`🔒 ${sz ? 'Grow' : 'Build'} your ${V.nm} at a dam`);
   if (state.wood < c) return nag(`${V.ic} That costs 🪵${fmt(c)}`);
-  let extra = [];
-  if (t) {
-    extra = crewPool(kind).slice(0, V.kits);
-    if (extra.length < V.kits) return nag(`${V.ic} Size ${sz + 1} needs ${V.kits} more kits (or park it first)`);
-  }
   state.wood -= c; state.vsize[kind]++;
-  if (t) {
-    for (const b of extra) { state.fam[b.job]--; state.fam[kind]++; b.job = kind; b.target = null; b.hauling = false; t.kits.push(b); }
-    t.hp = Math.min(vehHp(kind), t.hp + VEH[kind].hp * (1 + 0.1 * state.vlv[kind]));
-  }
-  if (kind === 'gunner') floatText(player.x, player.y - 70, `🪖 ${WW[1].nm.toUpperCase()} BUILT! -🪵${fmt(c)}`, '#ffe08a', 18);
-  else floatText(player.x, player.y - 70, sz ? `${V.ic} ${V.nm.toUpperCase()} → SIZE ${sz + 1}! crew of ${crewOf(kind)}` : `${V.ic} ${V.nm.toUpperCase()} BUILT! -🪵${fmt(c)}`, '#ffe08a', 18);
-  if (!sz && !t) assignVehicle(kind, 1); // crew it straight away if the kits are free
+  if (!sz) {
+    floatText(player.x, player.y - 70, `${V.ic} ${(kind === 'gunner' ? WW[1].nm : V.nm).toUpperCase()} BUILT! -🪵${fmt(c)}`, '#ffe08a', 18);
+    if (state.fam.idle >= V.kits) vehStep(kind, 1); // crew it straight away if enough kits are free
+  } else floatText(player.x, player.y - 70, `${V.ic} SIZE ${sz + 1} UNLOCKED · + crews it (${V.kits} free kits)`, '#ffe08a', 17);
   refreshUI(); save();
 }
 
@@ -1079,12 +1100,11 @@ famEl.innerHTML = `<div class="kBudget"><div class="kTop"><span class="kFreeN" i
   <div class="kBar" id="kBar"></div></div>
   <div class="kRows">${KJOBS.map(k => `<div class="kRow" id="kr_${k.j}"><span class="kDot" style="background:${k.col}"></span><span class="kIc">${k.ic}</span>
     <div class="kTx"><b>${k.nm} <i>[${k.key}]</i></b><small class="kDs"></small></div><b class="kN"></b>
-    ${k.veh ? `<button class="kVeh" data-v="${k.j}"></button>` : `<button class="kB" data-j="${k.j}" data-d="-1" aria-label="Free one ${k.nm}">−</button><button class="kB plus" data-j="${k.j}" data-d="1" aria-label="Add one ${k.nm}">+</button>`}</div>`).join('')}</div>
-  <div class="famHint">+ uses a free kit · − frees one · free kits rest at the nearest dam</div>
+    <button class="kB" data-j="${k.j}" data-d="-1" aria-label="Free ${k.veh ? 'one crew of' : 'one'} ${k.nm}">−</button><button class="kB plus" data-j="${k.j}" data-d="1" aria-label="Add ${k.veh ? 'one crew to' : 'one'} ${k.nm}">+</button></div>`).join('')}</div>
+  <div class="famHint">+ only ever uses free kits · − frees them · vehicles take a whole crew per tap (truck 4, harvester 8, war wagon 6)</div>
   <button class="kAll" id="kAll">🏠 Everyone rests (free every kit)</button>
   <div class="famNote" id="famNote"></div>`;
 famEl.querySelectorAll('.kB').forEach(b => { b.onclick = () => assign(b.dataset.j, +b.dataset.d); });
-famEl.querySelectorAll('.kVeh').forEach(b => { b.onclick = () => assignVehicle(b.dataset.v, vehicles.some(o => o.kind === b.dataset.v) ? -1 : 1); });
 famEl.querySelector('#kAll').onclick = () => {
   for (const t of vehicles.slice()) assignVehicle(t.kind, -1);
   for (const j of ['worker', 'warrior']) while (state.fam[j]) assign(j, -1);
@@ -1147,16 +1167,17 @@ document.getElementById('gearX').onclick = () => setGearMenu(false);
 const VUP = [
   { kind: 'trucker', ic: '🚚', up: 'Cargo Racks', what: n => `+${Math.round(truckBoost() * n * 100)}% carry`, ds: l => `+${Math.round(truckBoost(l) * 100)}% carry per size · ${Math.round(TRUCK_HP * (1 + 0.1 * l))} HP per size` },
   { kind: 'harvester', ic: '🚜', up: 'Sharper Blades', what: n => `cuts ${harvTrees() * n} trees at once`, ds: l => `${Math.round(harvPow(l) * 100)}% chop power · ${harvTrees(l)} trees per size · ${Math.round(HARV_HP * (1 + 0.1 * l))} HP per size` },
-  { kind: 'gunner', ic: '🪖', up: l => l + 1 < WW_MAX ? `Upgrade → ${WW[wwTier(l + 1)].nm}` : 'Starbreaker Dreadnought', what: () => `${WW[wwTier()].w} · ${WW[wwTier()].dps} dmg/s`,
+  { kind: 'gunner', ic: '🪖', up: l => l + 1 < WW_MAX ? `Unlock → ${WW[wwTier(l + 1)].nm}` : 'Starbreaker Dreadnought', what: n => `${WW[n].w} · ${WW[n].dps} dmg/s`,
     ds: l => `Lv${wwTier(l)} ${WW[wwTier(l)].nm}: ${WW[wwTier(l)].dps} dmg/s · ${WW[wwTier(l)].hp} HP · crew ${6 * wwTier(l)}` },
 ];
 const vehCards = VUP.map(v => {
   const el = document.createElement('div');
   el.className = 'vCard';
   el.innerHTML = `<div class="vTop"><span class="vIc">${v.ic}</span><div class="vTx"><b class="vNm"></b><div class="vDs"></div></div><div class="vSt"></div></div>
-    <div class="vBtns"><button class="vCrew"></button><button class="vSize"></button></div>
+    <div class="vStep"><button class="kB" data-s="-1" aria-label="One crew fewer">−</button><div class="vStepL"><b></b><small></small></div><button class="kB plus" data-s="1" aria-label="One crew more">+</button></div>
+    <div class="vBtns"><button class="vSize"></button></div>
     <button class="up gear vUp"><span class="ic">🛠️</span><span><div class="nm"></div><div class="ds"></div></span><span><div class="cost"></div></span></button>`;
-  el.querySelector('.vCrew').onclick = () => assignVehicle(v.kind, vehicles.some(o => o.kind === v.kind) ? -1 : 1);
+  el.querySelectorAll('[data-s]').forEach(b => { b.onclick = () => vehStep(v.kind, +b.dataset.s); });
   el.querySelector('.vSize').onclick = () => buyVehSize(v.kind);
   el.querySelector('.vUp').onclick = () => buyVehUp(v);
   secVeh.appendChild(el);
@@ -1164,21 +1185,17 @@ const vehCards = VUP.map(v => {
 });
 const vehNote = document.createElement('div');
 vehNote.className = 'famHint';
-vehNote.textContent = 'Truck and harvester: each size needs another full crew (truck 4 kits, harvester 8) and works like one more vehicle; crews come from resting kits, then workers, then warriors. The war wagon takes warriors first and needs 6 more crew every level. A wreck kills the crew and drops it a size (the war wagon is lost, but keeps its level for a rebuild).';
+vehNote.textContent = 'Buying a size or level unlocks it; − / + choose how many crews ride, one step at a time (truck 4 kits, harvester 8, war wagon 6), from 1 up to what you have unlocked. Crews only come from free kits. A wreck kills the crew aboard and knocks a size off (the war wagon is lost, but keeps its levels for a rebuild).';
 secVeh.appendChild(vehNote);
 function buyVehUp(v) {
   const l = state.vlv[v.kind];
   if (l >= vehMaxLv(v.kind) || !state.vsize[v.kind] || !inSafeZone(player.x, player.y)) return;
   const c = vehUpCost(v.kind, l);
   if (state.wood < c) return;
-  // the war wagon's next machine needs 6 more warriors aboard: if it's out, they climb in now
-  const out = v.kind === 'gunner' && vehicles.find(o => o.kind === 'gunner'), V = VEH[v.kind];
-  let extra = [];
-  if (out) { extra = crewPool('gunner').slice(0, V.kits); if (extra.length < V.kits) return nag(`🪖 The ${WW[wwTier(l + 1)].nm} needs ${V.kits} more kits (or park it first)`); }
   state.wood -= c; state.vlv[v.kind]++;
-  for (const b of extra) { state.fam[b.job]--; state.fam.gunner++; b.job = 'gunner'; b.target = null; b.hauling = false; out.kits.push(b); }
-  for (const t of vehicles) if (t.kind === v.kind) t.hp = Math.min(vehHp(v.kind), t.hp + vehHp(v.kind) * 0.1);
-  if (v.kind === 'gunner') { floatText(player.x, player.y - 50, `🪖 WAR WAGON → ${WW[wwTier()].nm.toUpperCase()}!`, '#ffe08a', 20); for (const t of vehicles) if (t.kind === 'gunner') t.hp = vehHp('gunner'); }
+  if (v.kind !== 'gunner') for (const t of vehicles) if (t.kind === v.kind) t.hp = Math.min(vehHp(v.kind), t.hp + vehHp(v.kind) * 0.1);
+  // a war wagon level only unlocks the next machine: + crews it (6 more free kits) when you want it
+  if (v.kind === 'gunner') floatText(player.x, player.y - 50, `🪖 ${WW[unlocked('gunner')].nm.toUpperCase()} UNLOCKED! + crews it (6 free kits)`, '#ffe08a', 18);
   else floatText(player.x, player.y - 50, `${v.ic} ${v.up} Lv${state.vlv[v.kind]}!`, '#ffe08a', 18);
   refreshUI(); save();
 }
@@ -1190,7 +1207,6 @@ function refreshKits(fs, capN) {
   // the bar: one segment per job, free kits last
   const segs = KJOBS.map(k => [k.col, state.fam[k.j], k.ic]).concat([['#d8c8a8', free, '🍼']]);
   $('kBar').innerHTML = fs ? segs.filter(x => x[1]).map(([c, n, ic]) => `<span style="flex:${n};background:${c}">${n / fs > 0.09 ? ic + n : ''}</span>`).join('') : '<span style="flex:1;background:#0003">no kits yet: lead a female ♀ to a dam</span>';
-  const count = list => { const o = {}; for (const b of list) o[b.job] = (o[b.job] || 0) + 1; return o; };
   for (const k of KJOBS) {
     const row = $('kr_' + k.j), n = state.fam[k.j];
     row.querySelector('.kN').textContent = n;
@@ -1201,41 +1217,40 @@ function refreshKits(fs, capN) {
       row.querySelector('[data-d="1"]').disabled = !free;
       continue;
     }
-    const V = VEH[k.j], sz = state.vsize[k.j], t = vehicles.find(o => o.kind === k.j), need = crewOf(k.j), b = row.querySelector('.kVeh'), pool = crewPool(k.j), lab = vehLabel(k.j);
-    let ds;
-    if (!sz) { ds = `build a ${V.nm} first (Vehicles below)`; b.textContent = 'Not built'; b.disabled = true; }
-    else if (t) { ds = `${lab} is out${t.down ? ' (repairing)' : ''}`; b.textContent = `Park · frees ${t.kits.length}`; b.disabled = false; }
-    else if (pool.length < need) { ds = `${lab} needs ${need} kits · you have ${pool.length} not driving`; b.textContent = `Need ${need - pool.length} more`; b.disabled = true; }
-    else {
-      const c = count(pool.slice(0, need)), from = [['idle', 'free'], ['worker', 'workers'], ['warrior', 'warriors']].filter(([j]) => c[j]).map(([j, w]) => `${c[j]} ${w}`).join(' + ');
-      ds = `${lab} needs ${need} kits: takes ${from}`; b.textContent = `Send out (${need})`; b.disabled = false;
-    }
-    row.querySelector('.kDs').textContent = ds;
-    b.classList.toggle('park', !!t);
+    const V = VEH[k.j], max = unlocked(k.j), t = vehOut(k.j), st = t ? t.step : 0, ww = k.j === 'gunner';
+    const now_ = st ? (ww ? `Lv${st} ${WW[st].nm}` : `size ${st}`) : 'parked';
+    row.querySelector('.kDs').textContent = !max ? `build it first (Vehicles below)` : `${now_}${t && t.down ? ' (repairing)' : ''} · ${ww ? `up to Lv${max}` : `up to size ${max}`} · ${V.kits} kits a step`;
+    row.querySelector('[data-d="-1"]').disabled = !st;
+    row.querySelector('[data-d="1"]').disabled = !max || st >= max || free < V.kits;
   }
   $('kAll').disabled = !(state.fam.worker || state.fam.warrior || vehicles.length);
 }
 function refreshVeh(safeNow) {
-  const movable = state.fam.idle + state.fam.worker + state.fam.warrior;
+  const free = state.fam.idle;
   VUP.forEach((v, i) => {
-    const el = vehCards[i], V = VEH[v.kind], sz = state.vsize[v.kind], t = vehicles.find(o => o.kind === v.kind);
+    const el = vehCards[i], V = VEH[v.kind], sz = state.vsize[v.kind], max = unlocked(v.kind), t = vehOut(v.kind), st = t ? t.step : 0;
     const l = state.vlv[v.kind], maxed = l >= vehMaxLv(v.kind), c = vehCost(v.kind), szMax = sz >= vehSizeMax(v.kind), ww = v.kind === 'gunner';
-    el.classList.toggle('out', !!t); el.classList.toggle('none', !sz);
-    el.querySelector('.vNm').innerHTML = `${V.nm[0].toUpperCase() + V.nm.slice(1)} ${!sz ? '<i>not built</i>' : ww ? `<i>Lv${wwTier()} ${WW[wwTier()].nm}</i>` : `<i>Size ${sz}</i>`}`;
-    el.querySelector('.vDs').textContent = sz ? `Crew of ${crewOf(v.kind)} ${ww ? 'warriors' : 'kits'} · ${v.what(sz)}` : ww ? `Drives beside you and blasts every foe in range. Needs 6 warriors, and 6 more every level. Turns into a new machine every level, up to Lv10.` : v.kind === 'trucker' ? `Follows you and multiplies your pouch. Needs ${V.kits} kits.` : `Drives ahead of you and mows down trees. Needs ${V.kits} kits.`;
-    el.querySelector('.vSt').textContent = !sz ? '' : t ? (t.down ? '🔧 repairing' : '✅ out') : '🅿️ parked';
-    const crew = el.querySelector('.vCrew');
-    crew.textContent = t ? `🏠 Park (${t.kits.length} kits rest)` : `▶ Crew it (${crewOf(v.kind)} kits)`;
-    crew.disabled = !sz || (!t && movable < crewOf(v.kind));
+    el.classList.toggle('out', !!t); el.classList.toggle('none', !max);
+    el.querySelector('.vNm').innerHTML = `${V.nm[0].toUpperCase() + V.nm.slice(1)} ${!max ? '<i>not built</i>' : ww ? `<i>Lv${max} unlocked</i>` : `<i>size ${max} unlocked</i>`}`;
+    el.querySelector('.vDs').textContent = !max ? (ww ? `Drives beside you and blasts every foe in range. Each level is a new machine (Humvee → Starbreaker) and needs one more crew of 6.` : v.kind === 'trucker' ? `Follows you and multiplies your pouch. Each size needs one more crew of ${V.kits}.` : `Drives ahead of you and mows down trees. Each size needs one more crew of ${V.kits}.`)
+      : t ? `${t.kits.length} kits aboard · ${v.what(st)}` : `Parked · + sends it out (${V.kits} free kits a step)`;
+    el.querySelector('.vSt').textContent = !max ? '' : t ? (t.down ? '🔧 repairing' : '✅ out') : '🅿️ parked';
+    const stepEl = el.querySelector('.vStep');
+    stepEl.style.display = max ? '' : 'none';
+    stepEl.querySelector('b').textContent = !t ? '🅿️ Parked' : ww ? `Lv${st} ${WW[st].nm}` : `Size ${st}`;
+    stepEl.querySelector('small').textContent = `${st * V.kits} kits aboard · up to ${ww ? 'Lv' + max : 'size ' + max}`;
+    stepEl.querySelector('[data-s="-1"]').disabled = !st;
+    stepEl.querySelector('[data-s="1"]').disabled = st >= max || free < V.kits;
     const sb = el.querySelector('.vSize');
-    sb.textContent = szMax ? (ww ? '✔ Built' : 'Max size') : sz ? `⬆ Size ${sz + 1} · 🪵${fmt(c)}${t ? ` · +${V.kits} kits` : ''}` : `🔨 Build · 🪵${fmt(c)}`;
-    sb.disabled = szMax || !safeNow || state.wood < c || (!!t && movable < V.kits);
+    sb.style.display = ww && sz ? 'none' : '';
+    sb.textContent = szMax ? 'Biggest size unlocked' : sz ? `⬆ Unlock size ${sz + 1} · 🪵${fmt(c)}` : `🔨 Build · 🪵${fmt(c)}`;
+    sb.disabled = szMax || !safeNow || state.wood < c;
     const ub = el.querySelector('.vUp');
     ub.querySelector('.nm').innerHTML = ww ? v.up(l) : `${v.up} <span class="lv">${l ? 'Lv' + l : ''}</span>`;
     ub.querySelector('.ds').textContent = maxed ? `${v.ds(l)} · MAXED` : `${v.ds(l)} → ${v.ds(l + 1)}`;
     ub.querySelector('.cost').textContent = maxed ? '—' : '🪵' + fmt(vehUpCost(v.kind, l));
     ub.style.display = sz ? '' : 'none';
-    ub.disabled = maxed || state.wood < vehUpCost(v.kind, l) || !safeNow || (ww && !!t && movable < V.kits);
+    ub.disabled = maxed || state.wood < vehUpCost(v.kind, l) || !safeNow;
   });
 }
 function buyGear(i) {
@@ -3729,7 +3744,7 @@ function wwTracks(L, W, col, k) { // two tracks with road wheels; k scrolls the 
   }
 }
 function drawWarWagon(t) {
-  const tier = wwTier(), sc = vehScale(t), k = t.walk || 0, hover = tier === 6 || tier >= 9, rc = (t.recoil || 0) * 5;
+  const tier = t.step || wwTier(), sc = vehScale(t), k = t.walk || 0, hover = tier === 6 || tier >= 9, rc = (t.recoil || 0) * 5;
   ctx.save();
   ctx.translate(t.x, t.y); ctx.scale(sc, sc);
   ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(0, 10, 50, 22, 0, 0, 7); ctx.fill();
@@ -4647,5 +4662,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { drawWarWagon, WW, wwTier, wwRange, buyVehUp, VUP, buyVehSize, crewOf, vehScale, foesNear, hitFoe, beasts, startStorm, endStorm, stormAt, stormCell, spawnBeast, fires, strikes, topples, windV, nurseries, nurserySpot, placeNursery, nurseryCost, damZone, isWater, setGearMenu, equipGear, equippedSum, vehCost, vehHp, truckBoost, buyVehUp, VUP, campOver, campDebt: () => campDebt, foundCamp, razeCamp, zombies, spawnHorde, spawnZombie, chests, openChest, GEAR, gearLv, jabDmg, buyGear, setMap, mapCell, vehicles, assignVehicle, harvDmg, blasted, blasts, blastSpot, placeBlast, byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, activeTrucks, cap, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
+window.__beaver = { vehStep, unlocked, assignVehicle, drawWarWagon, WW, wwTier, wwRange, buyVehUp, VUP, buyVehSize, crewOf, vehScale, foesNear, hitFoe, beasts, startStorm, endStorm, stormAt, stormCell, spawnBeast, fires, strikes, topples, windV, nurseries, nurserySpot, placeNursery, nurseryCost, damZone, isWater, setGearMenu, equipGear, equippedSum, vehCost, vehHp, truckBoost, buyVehUp, VUP, campOver, campDebt: () => campDebt, foundCamp, razeCamp, zombies, spawnHorde, spawnZombie, chests, openChest, GEAR, gearLv, jabDmg, buyGear, setMap, mapCell, vehicles, assignVehicle, harvDmg, blasted, blasts, blastSpot, placeBlast, byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, activeTrucks, cap, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
 })();
