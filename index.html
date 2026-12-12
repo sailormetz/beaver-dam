@@ -56,6 +56,8 @@
   #buildMenu { display: none; background: #5b3a1ecc; border: 3px solid #3b2412; border-radius: 14px; padding: 8px 8px 2px; margin-bottom: 6px; color: #fff3dc; box-shadow: 0 6px 0 #2a180b; }
   #build.open #buildMenu { display: block; }
   #buildMenu .up.no { opacity: .55; }
+  #buildMenu .up.on { background: #2f7fb8; border-color: #bfefff; box-shadow: 0 3px 0 #1b3b52, 0 0 12px #7fd3ffaa; }
+  #buildMenu .up.on:hover { background: #3a8fcb; }
   #buildBtn { background: #8a5a2e; color: #ffd98a; border: 3px solid #3b2412; border-radius: 12px; padding: 8px 14px; font: inherit; font-weight: 900; font-size: 15px; letter-spacing: 1px; cursor: pointer; box-shadow: 0 4px 0 #2a180b; }
   #build.open #buildBtn { background: #d98a2b; color: #fff3dc; }
   #buildBtn .key { font-size: 10px; opacity: .6; }
@@ -88,12 +90,12 @@
 </div>
 <div id="build">
   <div id="buildMenu">
-    <button class="up" id="bCanal"><span class="ic">🌊</span><span><div class="nm">Dig canal</div><div class="ds"></div></span><span><div class="cost">🪵25</div><div class="key">[C]</div></span></button>
+    <button class="up" id="bCanal"><span class="ic">🌊</span><span><div class="nm">Dig canal: OFF</div><div class="ds"></div></span><span><div class="cost">🪵25/cell</div><div class="key">[C]</div></span></button>
     <button class="up" id="bDam"><span class="ic">🦫</span><span><div class="nm">Outpost dam</div><div class="ds"></div></span><span><div class="cost"></div><div class="key">[V]</div></span></button>
   </div>
   <button id="buildBtn">🔨 Build <span class="key">[B]</span></button>
 </div>
 <div id="help"><span class="desk">WASD / arrows to waddle · walk into trees to chomp · haul wood back to the dam · 🐝 avoid wasp nests · 🐺 hide at the dam at night · 💕 find a female (pink arrow) to grow your family · Q/E: worker/warrior · B: build canals &amp; outpost dams · 1–7 to buy · U to toggle panel</span><span class="mob">Hold &amp; drag anywhere to steer · walk into trees to chomp · haul wood to the dam · avoid wasps · hide at the dam at night · 💕 follow the pink arrow to a mate</span></div>
-<script src="game.js?v=1797104981"></script>
+<script src="game.js?v=1797105221"></script>
 </body>
 </html>

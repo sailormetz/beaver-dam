@@ -415,7 +415,7 @@ window.addEventListener('keydown', e => {
   if (n >= 1 && n <= UPS.length) buy(UPS[n - 1]);
   if (e.key.toLowerCase() === 'u') togglePanel();
   if (e.key.toLowerCase() === 'b') toggleBuild();
-  if (e.key.toLowerCase() === 'c') digCanal();
+  if (e.key.toLowerCase() === 'c') setDigging(!digging);
   if (e.key.toLowerCase() === 'v') placeOutpost();
   if (e.key.toLowerCase() === 'q') assign('worker', 1);
   if (e.key.toLowerCase() === 'e') assign('warrior', 1);
@@ -567,18 +567,41 @@ setInterval(refreshUI, 150);
 setTimeout(() => { document.getElementById('help').style.opacity = 0; }, 12000);
 
 // ---------- building: canals and outpost dams ----------
-// Dig a canal on the cell you're standing on (or the one ahead, if you're already in the water).
-// It has to touch water that's already there, so canals always branch off the river.
+// Canal digging is a toggle: while it's on, every dry cell you step onto that touches water becomes
+// canal (so canals always branch off the river), until you run out of wood or switch it off.
+let digging = false;
 function canalSpot() {
-  let cx = Math.floor(player.x / CELL), cy = Math.floor(player.y / CELL);
-  if (isWater(cx, cy)) { cx = Math.floor((player.x + Math.cos(player.a) * CELL * 0.8) / CELL); cy = Math.floor((player.y + Math.sin(player.a) * CELL * 0.8) / CELL); }
+  const cx = Math.floor(player.x / CELL), cy = Math.floor(player.y / CELL);
   const spot = { cx, cy, ok: false, why: '' };
-  if (isWater(cx, cy)) spot.why = 'Walk to the bank';
+  if (isWater(cx, cy)) spot.why = 'Walk onto the bank';
   else if (isCliff(cx, cy)) spot.why = "Can't dig rock";
-  else if (![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => isWater(cx + dx, cy + dy))) spot.why = 'Stand next to water';
-  else if (state.wood < CANAL_COST) spot.why = `Need ${CANAL_COST} 🪵 in stash`;
+  else if (![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => isWater(cx + dx, cy + dy))) {
+    // walking diagonally: if water touches only at a corner, dig one connecting cell too
+    for (const [dx, dy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      if (!isWater(cx + dx, cy + dy)) continue;
+      const via = [[cx + dx, cy], [cx, cy + dy]].find(([x, y]) => !isCliff(x, y) && !isWater(x, y));
+      if (via) { spot.via = via; break; }
+    }
+    if (!spot.via) spot.why = 'Stand next to water';
+  }
+  if (spot.why) return spot;
+  if (state.wood < CANAL_COST * (spot.via ? 2 : 1)) spot.why = `Need ${CANAL_COST * (spot.via ? 2 : 1)} 🪵 in stash`;
   else { spot.ok = true; spot.why = 'Digs where you stand'; }
   return spot;
+}
+function setDigging(on) {
+  if (on && state.wood < CANAL_COST) { floatText(player.x, player.y - 44, `Need ${CANAL_COST} 🪵 in stash`, '#ff8a6b', 14); on = false; }
+  if (on && !buildEl.classList.contains('open')) setBuild(true);
+  if (on === digging) { refreshBuild(); return; }
+  digging = on;
+  floatText(player.x, player.y - 44, on ? '🌊 Digging ON: walk to dig' : 'Digging off', on ? '#7fd3ff' : '#e8d4b0', 15);
+  refreshBuild();
+}
+function updateDigging() {
+  if (!digging) return;
+  const sp = canalSpot();
+  if (sp.ok) digCanal(sp);
+  if (state.wood < CANAL_COST) { digging = false; floatText(player.x, player.y - 60, 'Out of wood: digging off', '#ff8a6b', 16); refreshBuild(); }
 }
 // Drop an outpost dam on the nearest canal cell you dug.
 function outpostSpot() {
@@ -598,15 +621,13 @@ function outpostSpot() {
   else { spot.ok = true; spot.why = 'New drop-off & safe zone'; }
   return spot;
 }
-function digCanal() {
-  const sp = canalSpot();
-  if (!sp.ok) { floatText(player.x, player.y - 44, sp.why, '#ff8a6b', 14); return; }
+function digCanal(sp) {
+  if (sp.via) digCanal({ cx: sp.via[0], cy: sp.via[1] });
   state.wood -= CANAL_COST;
-  canals.add(sp.cx + ',' + sp.cy); buildDirty = true;
+  canals.add(sp.cx + ',' + sp.cy); buildDirty = true; // saved by the regular 4s autosave
   const x = (sp.cx + 0.5) * CELL, y = (sp.cy + 0.5) * CELL;
-  for (let i = 0; i < 14; i++) chip(x + (Math.random() - .5) * 40, y - Math.random() * 10, i % 2 ? '#7fc3ef' : '#8b6a3a');
-  floatText(x, y - 30, '🌊 splash!', '#7fd3ff', 14);
-  refreshUI(); save();
+  for (let i = 0; i < 12; i++) chip(x + (Math.random() - .5) * 40, y - Math.random() * 10, i % 2 ? '#7fc3ef' : '#8b6a3a');
+  floatText(x, y - 30, '-' + CANAL_COST + ' 🪵', '#7fd3ff', 13);
 }
 function placeOutpost() {
   const sp = outpostSpot();
@@ -621,6 +642,7 @@ function placeOutpost() {
 const $bCanal = document.getElementById('bCanal'), $bDam = document.getElementById('bDam');
 function setBuild(open) {
   buildEl.classList.toggle('open', open);
+  if (!open) digging = false; // closing the menu stops digging, so it never runs hidden
   setCookie('db_build_open', open ? '1' : '0');
   // small screens: the build menu and the upgrades panel share the bottom, so only one is open at a time
   if (open && NARROW.matches && !document.getElementById('panel').classList.contains('hidden')) setPanel(true);
@@ -628,13 +650,16 @@ function setBuild(open) {
 }
 function toggleBuild() { setBuild(!buildEl.classList.contains('open')); }
 document.getElementById('buildBtn').onclick = toggleBuild;
-$bCanal.onclick = digCanal;
+$bCanal.onclick = () => setDigging(!digging);
 $bDam.onclick = placeOutpost;
 setBuild(getCookie('db_build_open') === '1');
 function refreshBuild() {
   if (!buildEl.classList.contains('open')) return;
   const c = canalSpot(), d = outpostSpot();
-  $bCanal.classList.toggle('no', !c.ok); $bCanal.querySelector('.ds').textContent = c.why;
+  $bCanal.classList.toggle('on', digging);
+  $bCanal.classList.toggle('no', !digging && state.wood < CANAL_COST);
+  $bCanal.querySelector('.nm').textContent = digging ? 'Dig canal: ON' : 'Dig canal: OFF';
+  $bCanal.querySelector('.ds').textContent = digging ? (c.ok ? 'Digging…' : c.why) : state.wood < CANAL_COST ? `Need ${CANAL_COST} 🪵 in stash` : 'Tap, then walk from the water';
   $bDam.classList.toggle('no', !d.ok); $bDam.querySelector('.ds').textContent = d.why;
   $bDam.querySelector('.cost').textContent = '🪵' + fmt(outpostCost());
 }
@@ -642,7 +667,7 @@ function refreshBuild() {
 function drawBuildGhost() {
   if (!buildEl.classList.contains('open')) return;
   const c = canalSpot();
-  if (c.ok || c.why.startsWith('Need')) {
+  if (digging && (c.ok || c.why.startsWith('Need'))) {
     ctx.strokeStyle = c.ok ? 'rgba(127,211,255,0.9)' : 'rgba(255,138,107,0.9)'; ctx.fillStyle = c.ok ? 'rgba(127,211,255,0.22)' : 'rgba(255,138,107,0.15)';
     ctx.lineWidth = 3; ctx.setLineDash([6, 6]);
     ctx.beginPath(); ctx.roundRect(c.cx * CELL + 3, c.cy * CELL + 3, CELL - 6, CELL - 6, 10); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
@@ -1112,6 +1137,7 @@ function update(dt) {
   updateCycle(dt);
   updateWolves(dt);
   updateMate(dt);
+  updateDigging();
   updateLeavers(dt);
 
   // falling trees
