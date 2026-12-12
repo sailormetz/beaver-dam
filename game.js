@@ -352,10 +352,7 @@ function hurtPlayer(amt) {
 }
 
 function faint() {
-  const lost = state.carry;
   floatText(player.x, player.y - 60, 'FAINTED!', '#ff5a4a', 30);
-  if (lost > 0) floatText(player.x, player.y - 34, `dropped ${fmt(lost)} wood`, '#ff8a6b', 16);
-  state.carry = 0;
   wasps.length = 0;
   player.x = (START_CX + 0.5) * CELL; player.y = 0.5 * CELL;
   player.hp = MAX_HP;

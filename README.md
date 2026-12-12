@@ -7,6 +7,6 @@ Play: https://sailormetz.github.io/beaver-dam/
 - Desktop: WASD / arrows, 1-7 to buy upgrades, U to toggle the panel
 - Phone: hold & drag anywhere to steer
 - The fuller your pouch, the slower you waddle (up to -55% when full; Thicc Tail lowers that to a -40% floor).
-- Watch out for wasp nests (~2% of trees). Chomp one and a swarm chases you for 10s. You have 100 HP; each sting is 5. Heal at the dam. Faint and you drop what you're carrying.
+- Watch out for wasp nests (~2% of trees). Chomp one and a swarm chases you for 10s. You have 100 HP; each sting is 5. Heal at the dam. Faint and you just wake up at the dam with everything you had.
 - Day and night alternate every minute. At night a pack of 3 wolves hunts you and your buddies (15 dmg per bite). The dam's ring is a safe zone wolves won't enter. Knocked-out buddies limp home and rest until morning.
 - Progress saves in browser cookies. Add `?reset` to the URL to start over.
