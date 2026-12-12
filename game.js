@@ -43,9 +43,13 @@ function pondR() { return state.lv.dam * 0.9; }
 const canals = new Set();          // 'cx,cy'
 const outposts = [];               // { cx, cy, x, y }
 const OUT_ZONE = (3.35 * CELL) / 2 + 45; // an outpost is a level-1 dam: same ring as the main dam at Lv1
-const CANAL_COST = 25, DAM_MIN_GAP = 12 * CELL;
+const CANAL_COST = 100, DAM_MIN_GAP = 12 * CELL;
 const outpostCost = () => Math.round(2000 * Math.pow(1.8, outposts.length));
 let buildDirty = false;
+// Water is a beaver highway: beavers swim much faster than they waddle. Wolves hate it.
+const SWIM = 1.6, WOLF_WADE = 0.7;
+const inWaterAt = (x, y) => isWater(Math.floor(x / CELL), Math.floor(y / CELL));
+const swim = (x, y) => inWaterAt(x, y) ? SWIM : 1;
 function isWater(cx, cy) {
   if (canals.has(cx + ',' + cy)) return true;
   if (Math.abs(cx - Math.round(riverXf(cy))) <= 1) return true;
@@ -816,7 +820,7 @@ function warriorAI(b, dt) {
   if (foe || d > reach) b.a = Math.atan2(dy, dx);
   if (d > reach) {
     const fromP = Math.hypot(b.x - player.x, b.y - player.y);
-    const s = Math.min(d / dt, spd * (fromP > 350 ? 1.6 : 1));
+    const s = Math.min(d / dt, spd * (fromP > 350 ? 1.6 : 1) * swim(b.x, b.y));
     b.x += dx / d * s * dt; b.y += dy / d * s * dt; b.moving = true; b.walk += dt * s * 0.08; cliffPush(b, 12);
   } else if (foe && b.jabCd <= 0) {
     b.jabCd = JAB_CD; b.jab = 1;
@@ -860,7 +864,7 @@ function updateMate(dt) {
     const tx = player.x - Math.cos(player.a) * 42, ty = player.y - Math.sin(player.a) * 42;
     const dx = tx - m.x, dy = ty - m.y, d = Math.hypot(dx, dy);
     if (d > 10) {
-      const sp = Math.min(d / dt, 160 * Math.pow(1.08, state.lv.speed) * (d > 120 ? 1.3 : 1));
+      const sp = Math.min(d / dt, 160 * Math.pow(1.08, state.lv.speed) * (d > 120 ? 1.3 : 1) * swim(m.x, m.y));
       m.a = Math.atan2(dy, dx); moveCollide(m, m.x + dx / d * sp * dt, m.y + dy / d * sp * dt, 12);
       m.moving = true; m.walk += dt * sp * 0.08;
     }
@@ -939,7 +943,8 @@ function updateWolves(dt) {
     const dx = tx - w.x, dy = ty - w.y, d = Math.hypot(dx, dy) || 1;
     w.vx += (dx / d * sp - w.vx) * Math.min(1, dt * 6);
     w.vy += (dy / d * sp - w.vy) * Math.min(1, dt * 6);
-    moveCollide(w, w.x + w.vx * dt, w.y + w.vy * dt, 12);
+    const wade = inWaterAt(w.x, w.y) ? WOLF_WADE : 1;
+    moveCollide(w, w.x + w.vx * wade * dt, w.y + w.vy * wade * dt, 12);
     // wolves won't set foot in the dam's safe zone
     if (!w.leaving) pushOutOfZones(w, 14);
     if (Math.hypot(w.vx, w.vy) > 10) { w.a = Math.atan2(w.vy, w.vx); w.walk += dt * Math.hypot(w.vx, w.vy) * 0.07; }
@@ -1014,8 +1019,9 @@ function update(dt) {
   player.moving = ml > 0;
   if (ml > 0) {
     mx /= ml; my /= ml;
-    const inWater = isWater(Math.floor(player.x / CELL), Math.floor(player.y / CELL));
-    const sp = 170 * Math.pow(1.08, state.lv.speed) * (inWater ? 0.75 : 1) * weightMult();
+    const inWater = inWaterAt(player.x, player.y);
+    const sp = 170 * Math.pow(1.08, state.lv.speed) * (inWater ? SWIM : 1) * weightMult();
+    if (inWater && Math.random() < dt * 14) parts.push({ x: player.x - mx * 18 + (Math.random() - .5) * 14, y: player.y - my * 18 + 4, vx: -mx * 40 + (Math.random() - .5) * 30, vy: -my * 40 - 30, life: 0.4, t: 0, c: 'rgba(220,240,255,0.8)', s: 3 }); // wake
     moveCollide(player, player.x + mx * sp * dt, player.y + my * sp * dt, 16);
     player.a = Math.atan2(my, mx);
     player.walk += dt * sp * 0.08;
@@ -1097,7 +1103,7 @@ function update(dt) {
       const dx = hx - b.x, dy = hy - b.y, d = Math.hypot(dx, dy);
       b.moving = d > 6;
       b.target = null;
-      if (b.moving) { const sp = Math.min(d / dt, b.down ? 140 : 190); b.a = Math.atan2(dy, dx); b.x += dx / d * sp * dt; b.y += dy / d * sp * dt; b.walk += dt * 11; cliffPush(b, 12); }
+      if (b.moving) { const sp = Math.min(d / dt, (b.down ? 140 : 190) * swim(b.x, b.y)); b.a = Math.atan2(dy, dx); b.x += dx / d * sp * dt; b.y += dy / d * sp * dt; b.walk += dt * 11; cliffPush(b, 12); }
       continue;
     }
     if (b.job === 'warrior') { warriorAI(b, dt); continue; }
@@ -1118,7 +1124,7 @@ function update(dt) {
       const want = TYPES[b.target.t].r * 0.4 + 18;
       if (d > want) {
         const sp = 150 * Math.pow(1.05, state.lv.speed) * (fromP > 350 ? 1.8 : 1);
-        const gsp = sp;
+        const gsp = sp * swim(b.x, b.y);
         b.x += dx / d * gsp * dt; b.y += dy / d * gsp * dt; b.moving = true; b.walk += dt * gsp * 0.08; cliffPush(b, 12);
         // stuck behind a cliff? give up on that tree
         b.stuck = (b.stuck || 0) + dt;
@@ -1129,7 +1135,7 @@ function update(dt) {
       }
     } else if (fromP > 90) {
       const dx = player.x - b.x, dy = player.y - b.y;
-      const gsp = 160;
+      const gsp = 160 * swim(b.x, b.y);
       b.a = Math.atan2(dy, dx); b.x += dx / fromP * gsp * dt; b.y += dy / fromP * gsp * dt; b.moving = true; b.walk += dt * 13; cliffPush(b, 12);
     }
   }
