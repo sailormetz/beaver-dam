@@ -58,7 +58,7 @@ function vnoise(x, y, sd) {
   const a = hash(xi, yi, sd), b = hash(xi + 1, yi, sd), c = hash(xi, yi + 1, sd), d = hash(xi + 1, yi + 1, sd);
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
-const T_NONE = 0, T_CLIFF = 1, T_GRASS = 2;
+const T_NONE = 0, T_CLIFF = 1;
 const terrainMemo = new Map();
 function rawTerrain(cx, cy) {
   const d = Math.hypot(cx, cy);
@@ -70,8 +70,6 @@ function rawTerrain(cx, cy) {
   const ridge = 1 - Math.abs(2 * n - 1);
   const gap = vnoise(cx / 6, cy / 6, 41);
   if (ridge > 0.98 - 0.075 * k && gap > 0.55 - 0.17 * k) return T_CLIFF;
-  const g = vnoise(cx / 7, cy / 7, 42) * 0.8 + hash(cx, cy, 43) * 0.2;
-  if (g > 0.82 - 0.22 * k) return T_GRASS;
   return T_NONE;
 }
 function terrain(cx, cy) {
@@ -85,7 +83,6 @@ function terrain(cx, cy) {
   return t;
 }
 const isCliff = (cx, cy) => terrain(cx, cy) === T_CLIFF;
-const inGrass = (x, y) => terrain(Math.floor(x / CELL), Math.floor(y / CELL)) === T_GRASS;
 // push a circle (x, y, rad) out of any cliff cells it overlaps
 function cliffPush(e, rad) {
   const cx0 = Math.floor((e.x - rad) / CELL), cx1 = Math.floor((e.x + rad) / CELL);
@@ -101,6 +98,67 @@ function cliffPush(e, rad) {
       e.x += opts[1] * (opts[0] + rad); e.y += opts[2] * (opts[0] + rad);
     } else { e.x = px + dx / d * rad; e.y = py + dy / d * rad; }
   }
+}
+
+// ---------- biomes (purely visual) ----------
+// The world drifts into a different look in each direction: north = snow, east = pine forest,
+// south = marsh, west = colorful autumn woods. Blending starts ~18 cells out and is complete
+// by ~90 cells; the boundaries between directions wobble with noise so they aren't straight lines.
+const biomeMemo = new Map();
+function biome(cx, cy) {
+  const key = cx * 100003 + cy;
+  let b = biomeMemo.get(key);
+  if (b) return b;
+  if (biomeMemo.size > 80000) biomeMemo.clear();
+  const d = Math.hypot(cx, cy);
+  let k = Math.min(1, Math.max(0, (d - 18) / 72));
+  k = k * k * (3 - 2 * k);
+  const a = Math.atan2(cy, cx) + (vnoise(cx / 18, cy / 18, 90) - 0.5) * 1.3;
+  const c = Math.cos(a), sn = Math.sin(a);
+  // 4th powers, normalized: each direction owns its quadrant, with soft seams between them
+  const N = Math.max(0, -sn) ** 4, E = Math.max(0, c) ** 4, S = Math.max(0, sn) ** 4, Wd = Math.max(0, -c) ** 4, sum = N + E + S + Wd;
+  b = { N: N / sum * k, E: E / sum * k, S: S / sum * k, W: Wd / sum * k };
+  b.base = 1 - k;
+  biomeMemo.set(key, b);
+  return b;
+}
+// pick one biome for this cell, weighted by the blend (so mixed zones get a mix of looks)
+function pickBiome(cx, cy, seed) {
+  const b = biome(cx, cy), r = hash(cx, cy, seed);
+  if (r < b.N) return 'N';
+  if (r < b.N + b.E) return 'E';
+  if (r < b.N + b.E + b.S) return 'S';
+  if (r < b.N + b.E + b.S + b.W) return 'W';
+  return 'base';
+}
+const GROUND = { base: [110, 170, 82], N: [226, 234, 240], E: [66, 112, 70], S: [94, 118, 84], W: [150, 160, 78] };
+const groundMemo = new Map();
+function groundCol(cx, cy) {
+  const key = cx * 100003 + cy;
+  let c = groundMemo.get(key);
+  if (c) return c;
+  if (groundMemo.size > 80000) groundMemo.clear();
+  const b = biome(cx, cy), v = (vnoise(cx / 3, cy / 3, 97) - 0.5) * 10;
+  const ch = i => Math.round(GROUND.base[i] * b.base + GROUND.N[i] * b.N + GROUND.E[i] * b.E + GROUND.S[i] * b.S + GROUND.W[i] * b.W + v);
+  c = `rgb(${ch(0)},${ch(1)},${ch(2)})`;
+  groundMemo.set(key, c);
+  return c;
+}
+const AUTUMN = [['#e8892b', '#b8621c'], ['#d4452c', '#a12f1d'], ['#f0c23a', '#c99a1f'], ['#e0a040', '#b07a25'], ['#c2552e', '#8f3a1c'], ['#a8c24a', '#7f9a30']];
+const styleMemo = new Map();
+// a tree keeps its type (HP, wood, size); only the look changes with the biome
+function treeLook(t) {
+  let st = styleMemo.get(t.key + ':' + t.t);
+  if (st) return st;
+  if (styleMemo.size > 40000) styleMemo.clear();
+  const T = TYPES[t.t], bi = pickBiome(t.cx, t.cy, 95), h = hash(t.cx, t.cy, 98);
+  if (bi === 'E') st = { ...T, shape: 'pine', leaf: h < 0.5 ? '#2f6e44' : '#3a7a4a', dark: h < 0.5 ? '#1f5232' : '#275c36', bark: T.bark === '#e9e4d6' ? '#6b4423' : T.bark };
+  else if (bi === 'N') st = { ...T, shape: 'pine', leaf: '#2d5e5a', dark: '#1e4542', snow: true, bark: '#5a4636' };
+  else if (bi === 'S') st = { ...T, shape: 'willow', leaf: h < 0.5 ? '#7f9c4c' : '#6f8f44', dark: '#566f33', bark: '#5a4a3a' };
+  else if (bi === 'W') { const p = AUTUMN[Math.floor(h * AUTUMN.length)]; st = { ...T, shape: 'round', leaf: p[0], dark: p[1] }; }
+  else st = T;
+  styleMemo.set(t.key + ':' + t.t, st);
+  return st;
 }
 
 function treeAt(cx, cy) {
@@ -136,9 +194,9 @@ const cap = () => carryCap(state.lv.carry);
 const isFull = () => state.carry >= cap() - 0.001;
 // Weight slowdown: based on how full the pouch is (carry / capacity), not raw wood, so it stays
 // relevant at every stage. Curved (^1.3) so a light load is mild and a full load really drags:
-// 25% full ≈ -9%, 50% ≈ -22%, 75% ≈ -38%, full = -55% at Thicc Tail 0.
-// Each Thicc Tail level shaves 1% off the max penalty, down to -40%.
-const maxSlow = l => Math.max(0.40, 0.55 - l * 0.01);
+// 25% full ≈ -7%, 50% ≈ -18%, 75% ≈ -31%, full = -45% at Thicc Tail 0.
+// Each Thicc Tail level shaves 1% off the max penalty, down to -30%.
+const maxSlow = l => Math.max(0.30, 0.45 - l * 0.01);
 const weightMult = () => 1 - maxSlow(state.lv.carry) * Math.pow(Math.min(1, state.carry / cap()), 1.3);
 const cost = (u, l) => Math.ceil(u.base * Math.pow(u.g, l));
 
@@ -531,8 +589,7 @@ function updateWolves(dt) {
     const dx = tx - w.x, dy = ty - w.y, d = Math.hypot(dx, dy) || 1;
     w.vx += (dx / d * sp - w.vx) * Math.min(1, dt * 6);
     w.vy += (dy / d * sp - w.vy) * Math.min(1, dt * 6);
-    const wg = inGrass(w.x, w.y) ? 0.8 : 1; // wolves push through tall grass better than beavers
-    moveCollide(w, w.x + w.vx * dt * wg, w.y + w.vy * dt * wg, 12);
+    moveCollide(w, w.x + w.vx * dt, w.y + w.vy * dt, 12);
     // wolves won't set foot in the dam's safe zone
     const zd = Math.hypot(w.x - DAM_X, w.y - DAM_Y), keep = zone + 14;
     if (zd < keep && !w.leaving) { w.x = DAM_X + (w.x - DAM_X) / (zd || 1) * keep; w.y = DAM_Y + (w.y - DAM_Y) / (zd || 1) * keep; }
@@ -609,7 +666,7 @@ function update(dt) {
   if (ml > 0) {
     mx /= ml; my /= ml;
     const inWater = isWater(Math.floor(player.x / CELL), Math.floor(player.y / CELL));
-    const sp = 170 * Math.pow(1.08, state.lv.speed) * (inWater ? 0.75 : 1) * (inGrass(player.x, player.y) ? 0.5 : 1) * weightMult();
+    const sp = 170 * Math.pow(1.08, state.lv.speed) * (inWater ? 0.75 : 1) * weightMult();
     moveCollide(player, player.x + mx * sp * dt, player.y + my * sp * dt, 16);
     player.a = Math.atan2(my, mx);
     player.walk += dt * sp * 0.08;
@@ -690,7 +747,7 @@ function update(dt) {
       const dx = hx - b.x, dy = hy - b.y, d = Math.hypot(dx, dy);
       b.moving = d > 6;
       b.target = null;
-      if (b.moving) { const sp = Math.min(d / dt, (b.down ? 140 : 190) * (inGrass(b.x, b.y) ? 0.5 : 1)); b.a = Math.atan2(dy, dx); b.x += dx / d * sp * dt; b.y += dy / d * sp * dt; b.walk += dt * 11; cliffPush(b, 12); }
+      if (b.moving) { const sp = Math.min(d / dt, b.down ? 140 : 190); b.a = Math.atan2(dy, dx); b.x += dx / d * sp * dt; b.y += dy / d * sp * dt; b.walk += dt * 11; cliffPush(b, 12); }
       continue;
     }
     const fromP = Math.hypot(b.x - player.x, b.y - player.y);
@@ -710,7 +767,7 @@ function update(dt) {
       const want = TYPES[b.target.t].r * 0.4 + 18;
       if (d > want) {
         const sp = 150 * Math.pow(1.05, state.lv.speed) * (fromP > 350 ? 1.8 : 1);
-        const gsp = sp * (inGrass(b.x, b.y) ? 0.5 : 1);
+        const gsp = sp;
         b.x += dx / d * gsp * dt; b.y += dy / d * gsp * dt; b.moving = true; b.walk += dt * gsp * 0.08; cliffPush(b, 12);
         // stuck behind a cliff? give up on that tree
         b.stuck = (b.stuck || 0) + dt;
@@ -721,7 +778,7 @@ function update(dt) {
       }
     } else if (fromP > 90) {
       const dx = player.x - b.x, dy = player.y - b.y;
-      const gsp = 160 * (inGrass(b.x, b.y) ? 0.5 : 1);
+      const gsp = 160;
       b.a = Math.atan2(dy, dx); b.x += dx / fromP * gsp * dt; b.y += dy / fromP * gsp * dt; b.moving = true; b.walk += dt * 13; cliffPush(b, 12);
     }
   }
@@ -750,7 +807,7 @@ function update(dt) {
 
 // ---------- drawing ----------
 function drawTree(t, x, y, alpha, hitAgo) {
-  const T = TYPES[t.t], r = T.r;
+  const T = t.cx !== undefined ? treeLook(t) : TYPES[t.t], r = T.r;
   let wob = 0;
   if (hitAgo < 0.15) wob = Math.sin(hitAgo * 80) * 2.5 * (1 - hitAgo / 0.15);
   ctx.save();
@@ -776,7 +833,27 @@ function drawTree(t, x, y, alpha, hitAgo) {
       const w = r * (1.15 - i * 0.28), yy = -th - i * r * 0.55;
       ctx.fillStyle = i % 2 ? T.leaf : T.dark;
       ctx.beginPath(); ctx.moveTo(-w, yy + r * 0.2); ctx.lineTo(w, yy + r * 0.2); ctx.lineTo(0, yy - r * 0.9); ctx.closePath(); ctx.fill();
+      if (T.snow) { // snow caps on each tier
+        const sh = r * 1.1 * 0.42, tipY = yy - r * 0.9, sw = w * 0.42;
+        ctx.fillStyle = '#f4f8fb';
+        ctx.beginPath(); ctx.moveTo(0, tipY); ctx.lineTo(sw, tipY + sh); ctx.lineTo(sw * 0.3, tipY + sh * 0.8); ctx.lineTo(-sw * 0.2, tipY + sh * 1.05); ctx.lineTo(-sw, tipY + sh); ctx.closePath(); ctx.fill();
+      }
     }
+  } else if (T.shape === 'willow') {
+    const cy0 = -th - r * 0.45;
+    ctx.fillStyle = T.dark;
+    ctx.beginPath(); ctx.ellipse(0, cy0 + r * 0.1, r * 1.05, r * 0.62, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = T.leaf;
+    ctx.beginPath(); ctx.ellipse(0, cy0 - r * 0.12, r * 0.8, r * 0.5, 0, 0, 7); ctx.fill();
+    // drooping strands
+    ctx.strokeStyle = T.leaf; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    const sway = Math.sin(now * 1.3 + x * 0.01) * 2;
+    ctx.beginPath();
+    for (let i = 0; i < 7; i++) {
+      const sx = -r * 0.95 + (i / 6) * r * 1.9, sy = cy0 + r * 0.1 + Math.sqrt(Math.max(0, 1 - (sx / (r * 1.05)) ** 2)) * r * 0.55;
+      ctx.moveTo(sx, sy - 4); ctx.quadraticCurveTo(sx + sway * 0.5, sy + r * 0.3, sx + sway, sy + r * 0.55);
+    }
+    ctx.stroke();
   } else {
     const cy0 = -th - r * 0.55;
     ctx.fillStyle = T.dark;
@@ -785,6 +862,7 @@ function drawTree(t, x, y, alpha, hitAgo) {
     ctx.beginPath(); ctx.arc(0, cy0 - r * 0.1, r * 0.75, 0, 7); ctx.fill();
     ctx.fillStyle = 'rgba(255,255,255,0.12)';
     ctx.beginPath(); ctx.arc(-r * 0.25, cy0 - r * 0.35, r * 0.3, 0, 7); ctx.fill();
+    if (T.snow) { ctx.fillStyle = '#f4f8fb'; ctx.beginPath(); ctx.ellipse(0, cy0 - r * 0.6, r * 0.55, r * 0.22, 0, 0, 7); ctx.fill(); }
   }
   if (alpha === 1 && t.cx !== undefined && hasNest(t)) {
     const nx = r * 0.5, ny = -th + 2;
@@ -832,6 +910,11 @@ function drawCliff(cx, cy) {
   ctx.beginPath();
   ctx.roundRect(x + l - (w ? 1 : 0), y + t - (n ? 1 : 0) - (n ? 0 : 0), CELL - l - r + (w ? 1 : 0) + (e ? 1 : 0), bot - t + (n ? 1 : 0), [n || w ? 0 : 8, n || e ? 0 : 8, 0, 0]);
   ctx.fill();
+  const snowA = Math.min(1, biome(cx, cy).N * 1.6);
+  if (snowA > 0.05) {
+    ctx.fillStyle = `rgba(245,248,252,${snowA})`;
+    ctx.beginPath(); ctx.roundRect(x + l, y + t, CELL - l - r, (bot - t) * 0.65, [n || w ? 0 : 8, n || e ? 0 : 8, 6, 6]); ctx.fill();
+  }
   // highlights / cracks for texture
   ctx.fillStyle = 'rgba(255,255,255,0.13)';
   ctx.beginPath(); ctx.ellipse(x + CELL * (0.25 + hash(cx, cy, 52) * 0.5), y + t + 8 + hash(cx, cy, 53) * 10, 9, 4, 0, 0, 7); ctx.fill();
@@ -845,24 +928,6 @@ function drawCliff(cx, cy) {
     ctx.beginPath(); ctx.ellipse(x + CELL * (0.3 + hash(cx, cy, 57) * 0.4), y + t + 4, 7, 3, 0, 0, 7); ctx.fill();
   }
 }
-function drawGrass(cx, cy) {
-  const sway = Math.sin(now * 1.6 + cx * 0.7 + cy * 0.3) * 3;
-  for (let pass = 0; pass < 2; pass++) {
-    ctx.strokeStyle = pass ? '#c4c968' : '#8fae45'; ctx.lineWidth = 2; ctx.lineCap = 'round';
-    ctx.beginPath();
-    for (let i = 0; i < 6; i++) {
-      const bx = (cx + 0.1 + hash(cx, cy, 60 + i) * 0.8) * CELL, by = (cy + 0.3 + hash(cx, cy, 70 + i) * 0.6) * CELL;
-      for (let j = -2; j <= 2; j++) {
-        if ((j + 2) % 2 !== pass) continue;
-        const h = 16 + hash(cx * 7 + i, cy * 3 + j, 80) * 10;
-        ctx.moveTo(bx + j * 2.5, by);
-        ctx.quadraticCurveTo(bx + j * 3, by - h * 0.6, bx + j * 4 + sway, by - h);
-      }
-    }
-    ctx.stroke();
-  }
-}
-
 function drawWolf(w) {
   ctx.save();
   ctx.translate(w.x, w.y);
@@ -1000,10 +1065,7 @@ function draw() {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const sx = (Math.random() - .5) * shake, sy = (Math.random() - .5) * shake;
   const camX = player.x - VW() / 2 + sx, camY = player.y - VH() / 2 + sy;
-  const distFade = Math.min(1, Math.hypot(player.x, player.y) / (CELL * 140));
-  // ground gets darker the deeper you go
-  const g = Math.round(122 - distFade * 50), r = Math.round(170 - distFade * 80);
-  ctx.fillStyle = `rgb(${Math.round(110 - distFade * 50)},${r},${g - 40})`;
+  ctx.fillStyle = groundCol(Math.floor(player.x / CELL), Math.floor(player.y / CELL));
   ctx.fillRect(0, 0, W, H);
   ctx.scale(ZOOM, ZOOM);
   ctx.translate(-camX, -camY);
@@ -1011,34 +1073,66 @@ function draw() {
   const c0x = Math.floor(camX / CELL) - 2, c1x = Math.floor((camX + VW()) / CELL) + 2;
   const c0y = Math.floor(camY / CELL) - 2, c1y = Math.floor((camY + VH()) / CELL) + 3;
 
-  // ground patches
+  // ground tiles, tinted by biome
   for (let cy = c0y; cy <= c1y; cy++) for (let cx = c0x; cx <= c1x; cx++) {
-    const h = hash(cx, cy, 9);
-    if (h < 0.35) {
-      ctx.fillStyle = 'rgba(30,70,20,0.13)';
-      ctx.beginPath(); ctx.ellipse((cx + hash(cx, cy, 10)) * CELL, (cy + hash(cx, cy, 11)) * CELL, 20 + h * 40, 12 + h * 20, 0, 0, 7); ctx.fill();
-    } else if (h > 0.93) {
-      ctx.fillStyle = h > 0.97 ? '#ffe36e' : '#f5f0ff';
-      ctx.beginPath(); ctx.arc((cx + hash(cx, cy, 12)) * CELL, (cy + hash(cx, cy, 13)) * CELL, 2.5, 0, 7); ctx.fill();
+    ctx.fillStyle = groundCol(cx, cy);
+    ctx.fillRect(cx * CELL - 0.5, cy * CELL - 0.5, CELL + 1, CELL + 1);
+  }
+  // ground decorations, per biome
+  for (let cy = c0y; cy <= c1y; cy++) for (let cx = c0x; cx <= c1x; cx++) {
+    const h = hash(cx, cy, 9), bi = pickBiome(cx, cy, 96);
+    const px = (cx + hash(cx, cy, 10)) * CELL, py = (cy + hash(cx, cy, 11)) * CELL;
+    if (bi === 'base') {
+      if (h < 0.35) { ctx.fillStyle = 'rgba(30,70,20,0.13)'; ctx.beginPath(); ctx.ellipse(px, py, 20 + h * 40, 12 + h * 20, 0, 0, 7); ctx.fill(); }
+      else if (h > 0.93) { ctx.fillStyle = h > 0.97 ? '#ffe36e' : '#f5f0ff'; ctx.beginPath(); ctx.arc(px, py, 2.5, 0, 7); ctx.fill(); }
+    } else if (bi === 'N') {
+      if (h < 0.3) { // snow drift
+        ctx.fillStyle = 'rgba(150,175,200,0.35)'; ctx.beginPath(); ctx.ellipse(px + 3, py + 4, 22 + h * 30, 8 + h * 10, 0, 0, 7); ctx.fill();
+        ctx.fillStyle = '#f7fafc'; ctx.beginPath(); ctx.ellipse(px, py, 22 + h * 30, 8 + h * 10, 0, 0, 7); ctx.fill();
+      } else if (h > 0.88) { ctx.fillStyle = '#ffffff'; ctx.fillRect(px - 1, py - 4, 2, 8); ctx.fillRect(px - 4, py - 1, 8, 2); }
+    } else if (bi === 'E') {
+      if (h < 0.35) { ctx.fillStyle = 'rgba(110,75,35,0.25)'; ctx.beginPath(); ctx.ellipse(px, py, 18 + h * 30, 10 + h * 14, h * 3, 0, 7); ctx.fill(); }
+      else if (h > 0.9) { ctx.fillStyle = '#6b4423'; ctx.beginPath(); ctx.ellipse(px, py, 3, 4.5, 0.4, 0, 7); ctx.fill(); ctx.fillStyle = '#8a5a2e'; ctx.beginPath(); ctx.ellipse(px + 7, py + 3, 2.5, 4, -0.3, 0, 7); ctx.fill(); }
+    } else if (bi === 'W') {
+      if (h < 0.4) { // fallen leaves
+        for (let k = 0; k < 4; k++) {
+          const p = AUTUMN[Math.floor(hash(cx, cy, 100 + k) * AUTUMN.length)];
+          ctx.fillStyle = p[0]; ctx.beginPath();
+          ctx.ellipse(px + (hash(cx, cy, 110 + k) - 0.5) * 34, py + (hash(cx, cy, 120 + k) - 0.5) * 24, 4, 2.2, hash(cx, cy, 130 + k) * 6, 0, 7); ctx.fill();
+        }
+      } else if (h > 0.93) { ctx.fillStyle = h > 0.965 ? '#e86aa8' : '#b58ce0'; ctx.beginPath(); ctx.arc(px, py, 3, 0, 7); ctx.fill(); }
+    } else if (bi === 'S') {
+      if (h < 0.22) { // murky puddle
+        ctx.fillStyle = 'rgba(55,95,105,0.6)'; ctx.beginPath(); ctx.ellipse(px, py, 18 + h * 50, 9 + h * 22, 0, 0, 7); ctx.fill();
+        ctx.fillStyle = 'rgba(200,230,235,0.25)'; ctx.beginPath(); ctx.ellipse(px - 6, py - 3, 7, 2, 0, 0, 7); ctx.fill();
+      } else if (h < 0.4) { // reeds and cattails
+        ctx.strokeStyle = '#6f8a3c'; ctx.lineWidth = 1.6;
+        for (let k = 0; k < 5; k++) {
+          const rx = px + (k - 2) * 4, rh = 14 + hash(cx, cy, 140 + k) * 10;
+          ctx.beginPath(); ctx.moveTo(rx, py); ctx.lineTo(rx + (k - 2), py - rh); ctx.stroke();
+          if (k % 2 === 0) { ctx.fillStyle = '#6b4423'; ctx.beginPath(); ctx.ellipse(rx + (k - 2), py - rh + 3, 1.8, 4, 0, 0, 7); ctx.fill(); }
+        }
+      }
     }
   }
 
-  // tall grass base (blades are drawn as sprites so beavers can hide in them)
-  for (let cy = c0y; cy <= c1y; cy++) for (let cx = c0x; cx <= c1x; cx++) {
-    if (terrain(cx, cy) !== T_GRASS) continue;
-    ctx.fillStyle = 'rgba(176,170,70,0.45)';
-    ctx.beginPath(); ctx.ellipse((cx + 0.5) * CELL, (cy + 0.55) * CELL, CELL * 0.72, CELL * 0.62, 0, 0, 7); ctx.fill();
-  }
-
-  // river (smooth band)
+  // river (smooth band), icy up north and murky down south
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  ctx.beginPath();
-  for (let cy = c0y - 1; cy <= c1y + 1; cy += 0.5) {
-    const x = (riverXf(cy) + 0.5) * CELL, y = (cy + 0.5) * CELL;
-    if (cy === c0y - 1) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  const mix = (a, b2, t) => a.map((v, i) => Math.round(v + (b2[i] - v) * t));
+  for (const pass of [0, 1]) {
+    for (let cy = c0y - 1; cy <= c1y + 1; cy += 1) {
+      const bi = biome(Math.round(riverXf(cy)), cy);
+      let col = pass ? [61, 143, 196] : [201, 178, 122];
+      col = mix(col, pass ? [150, 200, 228] : [232, 238, 244], bi.N);
+      col = mix(col, pass ? [70, 112, 104] : [112, 104, 72], bi.S);
+      ctx.strokeStyle = `rgb(${col.join(',')})`; ctx.lineWidth = pass ? CELL * 3 : CELL * 3 + 14;
+      ctx.beginPath();
+      ctx.moveTo((riverXf(cy) + 0.5) * CELL, (cy + 0.5) * CELL);
+      ctx.lineTo((riverXf(cy + 0.5) + 0.5) * CELL, (cy + 1) * CELL);
+      ctx.lineTo((riverXf(cy + 1) + 0.5) * CELL, (cy + 1.5) * CELL);
+      ctx.stroke();
+    }
   }
-  ctx.strokeStyle = '#c9b27a'; ctx.lineWidth = CELL * 3 + 14; ctx.stroke();
-  ctx.strokeStyle = '#3d8fc4'; ctx.lineWidth = CELL * 3; ctx.stroke();
   // pond behind the dam
   const pr = pondR();
   if (pr > 0) {
@@ -1086,7 +1180,6 @@ function draw() {
   for (let cy = c0y; cy <= c1y; cy++) for (let cx = c0x; cx <= c1x; cx++) {
     const tr = terrain(cx, cy);
     if (tr === T_CLIFF) sprites.push({ y: (cy + 1) * CELL - 1, f: () => drawCliff(cx, cy) });
-    else if (tr === T_GRASS) sprites.push({ y: (cy + 0.9) * CELL, f: () => drawGrass(cx, cy) });
   }
   for (const f of falling) sprites.push({ y: f.y, f: () => {
     const p = Math.min(1, (now - f.t0) / 0.7), e = p * p;
@@ -1297,5 +1390,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { terrain, inGrass, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone };
+window.__beaver = { biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone };
 })();
