@@ -364,7 +364,7 @@ const state = {
   lv: { teeth: 0, carry: 0, jaw: 0, speed: 0, spear: 0, kteeth: 0, kcarry: 0, timber: 0, dam: 0 },
   fam: { idle: 0, worker: 0, warrior: 0, trucker: 0 }, // kits by job (truckers come in fours)
   mates: 0,      // females found so far (each one is farther out)
-  mate: null,    // { st: 'wild'|'follow'|'nest', x, y, t }
+  females: [],   // [{ st: 'wild'|'follow'|'nest', x, y, t }]: several wild at once, up to FOLLOW_MAX following
   felled: new Set(),
   px: (START_CX + 0.5) * CELL, py: 0.5 * CELL,
 };
@@ -505,7 +505,10 @@ function load() {
     else if (state.lv.buddy) state.fam.worker = state.lv.buddy; // old saves: bought buddies become workers
     delete state.lv.buddy;
     state.mates = s.mates || 0;
-    if (s.mate && typeof s.mate.x === 'number') state.mate = s.mate;
+    // females: compact [st, x, y, t] (st 0 wild, 1 follow, 2 nest); older saves had a single `mate`
+    const ST = ['wild', 'follow', 'nest'];
+    if (Array.isArray(s.fem)) state.females = s.fem.filter(f => Array.isArray(f) && typeof f[1] === 'number').map(f => ({ st: ST[f[0]] || 'wild', x: f[1], y: f[2], t: f[3] || 0 }));
+    else if (s.mate && typeof s.mate.x === 'number') state.females = [{ st: s.mate.st || 'wild', x: s.mate.x, y: s.mate.y, t: s.mate.t || 0 }];
     state.buddyMode = s.buddyMode === 'sleep' ? 'sleep' : 'work';
     state.cycle = typeof s.cycle === 'number' ? s.cycle % CYCLE : 0;
     state.hp = typeof s.hp === 'number' && s.hp > 0 ? s.hp : 100; state.wood = s.wood || 0; state.carry = s.carry || 0; state.total = s.total || 0; state.felledCount = s.felledCount || 0;
@@ -518,7 +521,7 @@ function save() {
   setCookie('db_save', encodeURIComponent(JSON.stringify({
     wood: r(state.wood), carry: r(state.carry), total: r(state.total), felledCount: state.felledCount,
     lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates, kv: 1,
-    mate: state.mate && { st: state.mate.st === 'follow' ? 'follow' : state.mate.st, x: Math.round(state.mate.x), y: Math.round(state.mate.y), t: Math.round(state.mate.t || 0) }, px: Math.round(state.px), py: Math.round(state.py),
+    fem: state.females.map(f => [['wild', 'follow', 'nest'].indexOf(f.st), Math.round(f.x), Math.round(f.y), Math.round(f.t || 0)]), px: Math.round(state.px), py: Math.round(state.py),
   })));
   if (buildDirty) {
     try { localStorage.setItem('db_build', JSON.stringify({ c: [...canals], d: outposts.map(o => [o.cx, o.cy, o.lv, o.pd[0], o.pd[1]]) })); buildDirty = false; } catch (e) {}
@@ -748,12 +751,19 @@ function refreshUI() {
     b.disabled = j === 'trucker' ? (up ? movable < TRUCK_KITS : !trucks.length)
       : !up ? !state.fam[j] : !(state.fam.idle || state.fam[j === 'worker' ? 'warrior' : 'worker']);
   });
-  const m = state.mate;
-  let note = '';
-  if (!m || m.st === 'wild') note = '💕 Find a female: follow the pink ♀ arrow';
-  else if (m.st === 'follow') note = '💕 She\'s following you: lead her to the dam';
-  else if (famRoom() < 2) note = '🐟 Not enough fish for kits: grow the dam';
-  else { const left = Math.ceil(GESTATION - m.t); note = `🪺 Kits arrive in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`; }
+  const fol = byState('follow').length, nests = byState('nest');
+  const parts = [];
+  if (nests.length) {
+    const growing = nests.filter(nestHasRoom);
+    if (!growing.length) parts.push('🐟 Not enough fish for kits: grow the dam');
+    else {
+      const left = Math.ceil(GESTATION - Math.max(...growing.map(f => f.t)));
+      parts.push(`🪺 ${nests.length} nesting · kits in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` + (growing.length < nests.length ? ' · 🐟 need fish for the rest' : ''));
+    }
+  }
+  if (fol) parts.push(`💕 Leading ${fol}/${FOLLOW_MAX}: bring them to a dam`);
+  if (fol < FOLLOW_MAX) parts.push('♀ Find females: follow the faint pink arrows');
+  let note = parts.join(' · ');
   if (state.fam.idle) note = `🍼 ${state.fam.idle} kit${state.fam.idle > 1 ? 's' : ''} need a job! · ` + note;
   $('famNote').textContent = note;
   $trees.textContent = '🌲 ' + state.felledCount.toLocaleString();
@@ -1366,57 +1376,82 @@ function warriorAI(b, dt) {
   if (Math.hypot(b.x - player.x, b.y - player.y) > 800) { b.x = player.x + (Math.random() - .5) * 160; b.y = player.y + (Math.random() - .5) * 160; }
 }
 
-// ---------- the wild female ----------
-// One at a time. She waits somewhere out in the woods (each one farther than the last), follows
-// you home once you reach her, nests at the dam for a day, has 2 kits, then wanders off.
+// ---------- wild females ----------
+// WILD_N females wait out in the woods at a time, around a random dam: some close, some far (the far
+// limit grows slowly with every litter). Touch one and she follows you; lead up to FOLLOW_MAX at
+// once. Inside any dam ring each takes her own nest spot and they're pregnant at the same time
+// (as long as there's fish for all their kits). After GESTATION each has 2 kits and wanders off.
+const WILD_N = 5, FOLLOW_MAX = 3;
 const leavers = [];
+const byState = st => state.females.filter(f => f.st === st);
 function spawnMate() {
-  const dist = Math.min(85, 16 + state.mates * 7) * CELL;
+  const dams = allDams(), home = dams[Math.floor(Math.random() * dams.length)];
+  const far = Math.min(60, 22 + state.mates * 2);
   for (let i = 0; i < 60; i++) {
-    const a = Math.random() * Math.PI * 2, r = dist * (0.85 + Math.random() * 0.3);
-    const x = DAM_X + Math.cos(a) * r, y = DAM_Y + Math.sin(a) * r, cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
-    if (isCliff(cx, cy) || isWater(cx, cy) || treeAt(cx, cy)) continue;
-    state.mate = { st: 'wild', x, y, t: 0 };
+    const a = Math.random() * Math.PI * 2, r = (14 + Math.random() * (far - 14)) * CELL;
+    const x = home.x + Math.cos(a) * r, y = home.y + Math.sin(a) * r, cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+    if (isCliff(cx, cy) || isWater(cx, cy) || treeAt(cx, cy) || inSafeZone(x, y)) continue;
+    if (state.females.some(f => Math.hypot(f.x - x, f.y - y) < CELL * 8)) continue; // spread out
+    state.females.push({ st: 'wild', x, y, t: 0 });
     return;
   }
-  state.mate = { st: 'wild', x: DAM_X + dist, y: DAM_Y + CELL * 3, t: 0 };
 }
 const famRoom = () => popCap() - famSize();
+// nests are served in order: each one needs fish for her own 2 kits on top of the ones ahead of her
+function nestHasRoom(m) {
+  const ahead = byState('nest').indexOf(m);
+  return famRoom() - 2 * Math.max(0, ahead) >= 2;
+}
 function updateMate(dt) {
-  if (!state.mate) spawnMate();
-  const m = state.mate;
-  m.a = m.a || 0; m.walk = m.walk || 0; m.chomp = 0; m.moving = false; m.bow = true;
-  m.heart = Math.max(0, (m.heart || 0) - dt);
-  const pd = Math.hypot(player.x - m.x, player.y - m.y);
-  if (m.st === 'wild') {
-    m.a += Math.sin(now * 0.7) * dt * 0.6;
-    if (pd < 70) {
-      m.st = 'follow'; m.heart = 2;
-      floatText(m.x, m.y - 44, '💕 She likes you! Lead her home', '#ff9ecf', 18);
-      save();
+  let wild = byState('wild').length;
+  while (wild++ < WILD_N) spawnMate();
+  let lead = player, k = 0;
+  for (const m of state.females.slice()) {
+    m.a = m.a || 0; m.walk = m.walk || 0; m.chomp = 0; m.moving = false; m.bow = true;
+    m.heart = Math.max(0, (m.heart || 0) - dt);
+    const pd = Math.hypot(player.x - m.x, player.y - m.y);
+    if (m.st === 'wild') {
+      m.a += Math.sin(now * 0.7 + m.x) * dt * 0.6;
+      if (pd < 70) {
+        if (byState('follow').length >= FOLLOW_MAX) {
+          if (now - (m.nag || -9) > 3) { m.nag = now; floatText(m.x, m.y - 40, `💕 You can lead ${FOLLOW_MAX} at once`, '#ff9ecf', 14); }
+        } else {
+          m.st = 'follow'; m.heart = 2;
+          const n = byState('follow').length;
+          floatText(m.x, m.y - 44, n > 1 ? `💕 She likes you too! (${n}/${FOLLOW_MAX})` : '💕 She likes you! Lead her home', '#ff9ecf', 17);
+          refreshUI(); save();
+        }
+      }
+    } else if (m.st === 'follow') {
+      // a little line behind you, each following the one ahead
+      if (pd > 700) { m.x = player.x - Math.cos(player.a) * (50 + k * 36); m.y = player.y - Math.sin(player.a) * (50 + k * 36); }
+      const la = lead === player ? player.a : Math.atan2(lead.y - m.y, lead.x - m.x);
+      const gap = lead === player ? 42 : 34;
+      const tx = lead.x - Math.cos(la) * gap, ty = lead.y - Math.sin(la) * gap;
+      const dx = tx - m.x, dy = ty - m.y, d = Math.hypot(dx, dy);
+      if (d > 10) {
+        const sp = Math.min(d / dt, 160 * Math.pow(1.08, state.lv.speed) * (d > 120 ? 1.3 : 1) * swim(m.x, m.y));
+        m.a = Math.atan2(dy, dx); moveCollide(m, m.x + dx / d * sp * dt, m.y + dy / d * sp * dt, 12);
+        m.moving = true; m.walk += dt * sp * 0.08;
+      }
+      lead = m; k++;
+      const home = damAt(m.x, m.y);
+      if (home && Math.hypot(m.x - home.x, m.y - home.y) < home.r - 10) {
+        // her own nest spot: fan the nests out in an arc beside the dam
+        const taken = byState('nest').filter(o => Math.hypot(o.nx - home.x, o.ny - home.y) < home.r + 60).length;
+        const ang = -0.5 + taken * 0.55;
+        m.st = 'nest'; m.t = 0; m.nx = home.x + Math.cos(ang) * 92; m.ny = home.y + 30 + Math.sin(ang) * 40;
+        floatText(home.x, home.y - 60 - taken * 22, taken ? `🪺 Nest #${taken + 1}! More kits on the way` : '🪺 She\'s nesting! Kits in a day', '#ff9ecf', 20);
+        refreshUI(); save();
+      }
+    } else if (m.st === 'nest') {
+      if (m.nx === undefined) { const nd = nearestDam(m.x, m.y); const ang = -0.5 + byState('nest').indexOf(m) * 0.55; m.nx = nd.x + Math.cos(ang) * 92; m.ny = nd.y + 30 + Math.sin(ang) * 40; }
+      const hx = m.nx, hy = m.ny, dx = hx - m.x, dy = hy - m.y, d = Math.hypot(dx, dy);
+      if (d > 4) { const sp = Math.min(d / dt, 120); m.a = Math.atan2(dy, dx); m.x += dx / d * sp * dt; m.y += dy / d * sp * dt; m.moving = true; m.walk += dt * 10; }
+      if (nestHasRoom(m)) m.t += dt;
+      else if (now - (m.nag || -9) > 8 && pd < 400) { m.nag = now; floatText(m.x, m.y - 40, '🐟 Not enough fish! Grow the dam', '#7fd3ff', 15); }
+      if (m.t >= GESTATION) birth(m);
     }
-  } else if (m.st === 'follow') {
-    if (pd > 700) { m.x = player.x - Math.cos(player.a) * 50; m.y = player.y - Math.sin(player.a) * 50; } // e.g. after fainting
-    const tx = player.x - Math.cos(player.a) * 42, ty = player.y - Math.sin(player.a) * 42;
-    const dx = tx - m.x, dy = ty - m.y, d = Math.hypot(dx, dy);
-    if (d > 10) {
-      const sp = Math.min(d / dt, 160 * Math.pow(1.08, state.lv.speed) * (d > 120 ? 1.3 : 1) * swim(m.x, m.y));
-      m.a = Math.atan2(dy, dx); moveCollide(m, m.x + dx / d * sp * dt, m.y + dy / d * sp * dt, 12);
-      m.moving = true; m.walk += dt * sp * 0.08;
-    }
-    const home = damAt(m.x, m.y);
-    if (home && Math.hypot(m.x - home.x, m.y - home.y) < home.r - 10) {
-      m.st = 'nest'; m.t = 0; m.nx = home.x + 84; m.ny = home.y + 36;
-      floatText(home.x, home.y - 60, '🪺 She\'s nesting! Kits in a day', '#ff9ecf', 20);
-      save();
-    }
-  } else if (m.st === 'nest') {
-    if (m.nx === undefined) { const nd = nearestDam(m.x, m.y); m.nx = nd.x + 84; m.ny = nd.y + 36; }
-    const hx = m.nx, hy = m.ny, dx = hx - m.x, dy = hy - m.y, d = Math.hypot(dx, dy);
-    if (d > 4) { const sp = Math.min(d / dt, 120); m.a = Math.atan2(dy, dx); m.x += dx / d * sp * dt; m.y += dy / d * sp * dt; m.moving = true; m.walk += dt * 10; }
-    if (famRoom() >= 2) m.t += dt;
-    else if (now - (m.nag || -9) > 8 && pd < 400) { m.nag = now; floatText(m.x, m.y - 40, '🐟 Not enough fish! Grow the dam', '#7fd3ff', 15); }
-    if (m.t >= GESTATION) birth(m);
   }
 }
 function birth(m) {
@@ -1427,7 +1462,7 @@ function birth(m) {
   for (let i = 0; i < 16; i++) chip(m.x + (Math.random() - .5) * 30, m.y - 10, i % 2 ? '#ff9ecf' : '#ffe08a');
   shake = Math.max(shake, 4);
   leavers.push({ x: m.x, y: m.y, a: Math.random() * 7, walk: 0, moving: true, chomp: 0, bow: true, t: 0 });
-  state.mate = null;
+  state.females.splice(state.females.indexOf(m), 1);
   setPanel(false); // pops open if you're at the dam to see them
   refreshUI(); save();
 }
@@ -2192,16 +2227,18 @@ function drawBeaver(b, scale, tint) {
 function drawMate(m) {
   drawBeaver(m, 0.85, '#a4683c');
   ctx.textAlign = 'center';
-  if (m.st === 'wild') {
-    const bob = Math.sin(now * 4) * 4;
-    ctx.font = '20px sans-serif'; ctx.fillText('💕', m.x, m.y - 30 + bob);
+  if (m.st === 'wild') { // a small, quiet ♀ so several of them don't clutter the screen
+    const bob = Math.sin(now * 3 + m.x) * 2;
+    ctx.globalAlpha = 0.75; ctx.font = '900 15px Trebuchet MS, sans-serif'; ctx.fillStyle = '#ff7fbf';
+    ctx.lineWidth = 3; ctx.strokeStyle = '#3b2412aa'; ctx.strokeText('♀', m.x, m.y - 26 + bob); ctx.fillText('♀', m.x, m.y - 26 + bob);
+    ctx.globalAlpha = 1;
   } else if (m.heart > 0 || m.st === 'follow') {
     ctx.globalAlpha = m.st === 'follow' ? 0.8 : m.heart / 2;
     ctx.font = '13px sans-serif'; ctx.fillText('❤️', m.x + Math.sin(now * 3) * 6, m.y - 28 - (now * 20 % 10));
     ctx.globalAlpha = 1;
   }
   if (m.st === 'nest') {
-    const room = famRoom() >= 2, f = Math.min(1, m.t / GESTATION);
+    const room = nestHasRoom(m), f = Math.min(1, m.t / GESTATION);
     ctx.fillStyle = '#0008'; ctx.beginPath(); ctx.arc(m.x, m.y - 40, 13, 0, 7); ctx.fill();
     ctx.strokeStyle = room ? '#ff9ecf' : '#7fd3ff'; ctx.lineWidth = 4;
     ctx.beginPath(); ctx.arc(m.x, m.y - 40, 13, -Math.PI / 2, -Math.PI / 2 + f * Math.PI * 2); ctx.stroke();
@@ -2383,7 +2420,7 @@ function draw() {
       ctx.fillStyle = '#ff6b8a'; ctx.fillRect(b.x - 12, b.y - 30, 24 * b.hp / maxHpOf(b), 4);
     }
   } });
-  if (state.mate) { const m = state.mate; sprites.push({ y: m.y, f: () => drawMate(m) }); }
+  for (const m of state.females) sprites.push({ y: m.y, f: () => drawMate(m) });
   for (const l of leavers) sprites.push({ y: l.y, f: () => { ctx.save(); ctx.globalAlpha = Math.max(0, 1 - l.t / 4); drawBeaver(l, 0.85, '#a4683c'); ctx.restore(); } });
   for (const w of wolves) sprites.push({ y: w.y, f: () => {
     drawWolf(w);
@@ -2436,15 +2473,19 @@ function draw() {
 
   // edge arrows: to the dam, and to the wild female
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  const leadingHer = state.mate && state.mate.st === 'follow';
+  const leadingHer = byState('follow').length > 0;
   // leading her home points at the main dam (that's where she nests); otherwise the nearest drop-off
   const tgt = nearestDam(player.x, player.y);
   edgeArrow(tgt.x, tgt.y, isFull() || leadingHer ? '#ff8a6b' : '#7fd3ff', 'DAM', isFull() || leadingHer, 1);
-  if (state.mate && state.mate.st === 'wild') edgeArrow(state.mate.x, state.mate.y, '#ff6fb0', '♀', false, 0.8);
+  // wild females: small faint arrows; only the nearest gets a distance label
+  const wildF = byState('wild').filter(m => Math.abs(m.x - player.x) >= VW() / 2 || Math.abs(m.y - player.y) >= VH() / 2)
+    .sort((p, q) => Math.hypot(p.x - player.x, p.y - player.y) - Math.hypot(q.x - player.x, q.y - player.y));
+  if (byState('follow').length < FOLLOW_MAX) wildF.forEach((m, i) => edgeArrow(m.x, m.y, '#ff6fb0', i ? null : '♀', false, 0.5, 0.55));
 }
-function edgeArrow(wx, wy, col, name, urgent, size) {
+function edgeArrow(wx, wy, col, name, urgent, size, alpha = 1) {
   const dx = wx - player.x, dy = wy - player.y, dd = Math.hypot(dx, dy);
   if (Math.abs(dx) < VW() / 2 && Math.abs(dy) < VH() / 2) return;
+  ctx.save(); ctx.globalAlpha = alpha;
   const a = Math.atan2(dy, dx);
   const pulse = (urgent ? 1.4 * (1 + Math.sin(now * 8) * 0.25) : 1) * size;
   const R = Math.min(W / 2 - 40, H / 2 - 40);
@@ -2453,9 +2494,13 @@ function edgeArrow(wx, wy, col, name, urgent, size) {
   ctx.fillStyle = col; ctx.strokeStyle = '#1b2b3b'; ctx.lineWidth = 3;
   ctx.beginPath(); ctx.moveTo(16, 0); ctx.lineTo(-10, -11); ctx.lineTo(-5, 0); ctx.lineTo(-10, 11); ctx.closePath(); ctx.stroke(); ctx.fill();
   ctx.restore();
-  ctx.font = '900 12px Trebuchet MS, sans-serif'; ctx.textAlign = 'center';
-  ctx.lineWidth = 3; ctx.strokeStyle = '#1b2b3b'; const lbl = `${name} ${fmt(dd / CELL * 3)}m`;
-  ctx.strokeText(lbl, ax, ay + 30); ctx.fillStyle = col; ctx.fillText(lbl, ax, ay + 30);
+  if (name) {
+    const fs = size < 0.7 ? 10 : 12, off = size < 0.7 ? 20 : 30;
+    ctx.font = `900 ${fs}px Trebuchet MS, sans-serif`; ctx.textAlign = 'center';
+    ctx.lineWidth = 3; ctx.strokeStyle = '#1b2b3b'; const lbl = `${name} ${fmt(dd / CELL * 3)}m`;
+    ctx.strokeText(lbl, ax, ay + off); ctx.fillStyle = col; ctx.fillText(lbl, ax, ay + off);
+  }
+  ctx.restore();
 }
 
 // ---------- buddy command buttons at the dam ----------
@@ -2534,7 +2579,7 @@ function drawNight(camX, camY) {
   for (const e of eagles) if (e.st !== 'circle') light(e.x, e.y - e.alt * 70, 60);
   for (const b of buddies) if (b.job !== 'trucker') light(b.x, b.y, b.job === 'warrior' ? 110 : 80);
   for (const t of trucks) { light(t.x, t.y, 100); light(t.x + Math.cos(t.a) * 90, t.y + Math.sin(t.a) * 90, 70); } // headlights
-  if (state.mate && state.mate.st !== 'wild') light(state.mate.x, state.mate.y, 80);
+  for (const m of state.females) if (m.st !== 'wild') light(m.x, m.y, 80);
   for (const d of allDams()) light(d.x, d.y, d.r + 60);
   for (const c of camps) if (c.hunters.length) light(c.x, c.y, 170 + Math.sin(now * 9) * 6); // campfire
   for (const h of hunters) light(h.x, h.y, 70); // lantern
@@ -2615,5 +2660,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { hunters, camps, huntCamp, hitHunter, fireMusket, shots, trucks, activeTrucks, cap, assignTruck, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
+window.__beaver = { byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, trucks, activeTrucks, cap, assignTruck, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
 })();

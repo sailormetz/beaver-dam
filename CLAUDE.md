@@ -35,12 +35,12 @@ Run `git commit` then `git push` to `main`. Pages updates in about a minute.
 
 ## Saving (do not break players' saves)
 
-- **Cookie `db_save`**: URI-encoded JSON of `wood, carry, total, felledCount, lv{teeth,carry,jaw,speed,spear,kteeth,kcarry,timber,dam}, hp, cycle, buddyMode, fam{idle,worker,warrior,trucker}, mates, mate{st,x,y,t}, px, py, kv`. `kv` is a save-format version (currently 1). Keep it small, because cookies ride along on every request.
+- **Cookie `db_save`**: URI-encoded JSON of `wood, carry, total, felledCount, lv{teeth,carry,jaw,speed,spear,kteeth,kcarry,timber,dam}, hp, cycle, buddyMode, fam{idle,worker,warrior,trucker}, mates, fem[[st 0 wild|1 follow|2 nest, x, y, t], ...], px, py, kv`. `kv` is a save-format version (currently 1). Keep it small, because cookies ride along on every request.
 - **localStorage `db_forest`**: the felled-tree map, one 256-bit bitmap per 16×16-cell chunk, base64-encoded (`encodeFelled`/`decodeFelled`). Felled trees never grow back.
 - **localStorage `db_build`**: `{c: ['cx,cy', ...] canal cells, d: [[cx,cy,lv,pdx,pdy], ...] built dams}`. It's written only when `buildDirty` is set.
 - **Cookie `db_build_open`**: whether the build menu is open.
 - **When to save**: every 4s, plus `beforeunload`, `pagehide` and `visibilitychange`.
-- **Migrations live in `load()`**: old `lv.buddy` becomes workers, the legacy `db_felled` cookie and the `dambeaver` localStorage key are read, old `db_build` dams without a level load as Lv1, and saves without `kv` reset `lv.kteeth` to 0 (one release copied it from `lv.teeth`). Always add a migration when renaming or removing saved fields.
+- **Migrations live in `load()`**: old `lv.buddy` becomes workers, an old single `mate` object becomes a one-item `state.females`, the legacy `db_felled` cookie and the `dambeaver` localStorage key are read, old `db_build` dams without a level load as Lv1, and saves without `kv` reset `lv.kteeth` to 0 (one release copied it from `lv.teeth`). Always add a migration when renaming or removing saved fields.
 
 ## World model
 
@@ -77,8 +77,10 @@ Run `git commit` then `git push` to `main`. Pages updates in about a minute.
   - Global `state.buddyMode` is 'work' or 'sleep'; sleep sends everyone home.
   - Kits die permanently. At ≤ `WOUNDED` (50%) HP a kit is `down`: it limps home, stays targetable by wolves and eagles until inside a ring, and returns to work once fully healed. At 0 HP `killKit` removes it from `buddies` and `state.fam` and leaves a fading 🪦 (`graves`, not saved).
 - **Female / births:**
-  - `state.mate.st` goes from 'wild' (pink ♀ edge arrow; spawns farther out each time, `state.mates`) to 'follow' (after you touch her) to 'nest' (inside any dam ring).
-  - She nests for `GESTATION` = 120s, but only while `famRoom() >= 2`. Then `birth()` adds 2 idle kits, she walks off and a new one spawns.
+  - `state.females` is a list; `byState(st)` filters it. `updateMate` keeps `WILD_N` (5) wild ones alive via `spawnMate`, each around a random dam, 14 to min(60, 22 + 2 × `state.mates`) cells out and spread apart.
+  - Touching one makes her 'follow' (at most `FOLLOW_MAX` = 3, trailing in a line). Inside any dam ring she becomes 'nest' with her own spot (`nx, ny`, fanned out in an arc).
+  - Nests gestate together for `GESTATION` = 120s. `nestHasRoom(m)` serves them in order: each needs fish for 2 kits on top of the ones ahead of her. Then `birth()` adds 2 idle kits and she walks off.
+  - Wild females draw a small ♀; `edgeArrow` takes an alpha and draws them small and faint, with a label only on the nearest one off screen.
 - **Wasps:** about 2.5% of non-sapling trees have nests (`hasNest`). Chomping one spawns 3–5 wasps that chase for 10s at 5 damage per sting. Warriors swat them.
 - **Day/night:** `CYCLE` = 120s (60 day, 60 night), stored in `state.cycle`. At nightfall `spawnPack()` sends 3 wolves, plus 1 per 6 family members: 120 HP, 15 per bite, lunges, slowed to 0.7× in water, flee at dawn.
 - **Eagles:**
