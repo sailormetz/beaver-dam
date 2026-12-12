@@ -73,7 +73,7 @@ Run `git commit` then `git push` to `main`. Pages updates in about a minute.
   - Kits are counted by job in `state.fam` and live as objects in `buddies` (rebuilt by `syncBuddies`).
   - Jobs: `idle` rests at the nearest dam, `worker` chomps trees near the player, `warrior` runs `warriorAI`. `assign(job, ±1)` moves one kit between jobs.
   - Global `state.buddyMode` is 'work' or 'sleep'; sleep sends everyone home.
-  - Knocked-out kits (`down`) go home and recover in daylight.
+  - Kits die permanently. At ≤ `WOUNDED` (50%) HP a kit is `down`: it limps home, stays targetable by wolves and eagles until inside a ring, and returns to work once fully healed. At 0 HP `killKit` removes it from `buddies` and `state.fam` and leaves a fading 🪦 (`graves`, not saved).
 - **Female / births:**
   - `state.mate.st` goes from 'wild' (pink ♀ edge arrow; spawns farther out each time, `state.mates`) to 'follow' (after you touch her) to 'nest' (inside any dam ring).
   - She nests for `GESTATION` = 120s, but only while `famRoom() >= 2`. Then `birth()` adds 2 idle kits, she walks off and a new one spawns.

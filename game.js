@@ -255,6 +255,7 @@ const MAX_HP = 100, WASP_DMG = 5, WASP_LIFE = 10, NEST_CHANCE = 0.025;
 // ---------- day / night + wolves ----------
 const DAY_LEN = 60, NIGHT_LEN = 60, CYCLE = DAY_LEN + NIGHT_LEN;
 const WOLF_DMG = 15, WOLF_BITE_CD = 1.3, WOLF_SPEED = 150, WOLF_LUNGE = 235, PACK = 3, BUDDY_HP = 45;
+const WOUNDED = 0.5; // a kit at or below half HP limps home to heal; at 0 it dies for good
 const WOLF_HP = 120, WARRIOR_HP = 80, JAB_CD = 0.8, GESTATION = 120; // one full day + night
 const famSize = () => state.fam.idle + state.fam.worker + state.fam.warrior;
 const wolves = [];
@@ -806,7 +807,7 @@ function spawnPack() {
 function beaverTargets() {
   const out = [];
   if (now >= invulnUntil && !inSafeZone(player.x, player.y)) out.push(player);
-  for (const b of buddies) if (!b.down && !inSafeZone(b.x, b.y)) out.push(b);
+  for (const b of buddies) if (!inSafeZone(b.x, b.y)) out.push(b); // wounded kits limping home can still be finished off
   return out;
 }
 
@@ -818,7 +819,20 @@ function hurtBeaver(t, amt) {
   if (t === player) { hurtPlayer(amt); return; }
   t.hp -= amt;
   floatText(t.x, t.y - 26, '-' + amt, '#ff5a4a', 14);
-  if (t.hp <= 0) { t.hp = 0; t.down = true; t.target = null; floatText(t.x, t.y - 44, (t.job === 'warrior' ? 'warrior' : 'worker') + ' KO! retreating', '#ff8a6b', 13); }
+  if (t.hp <= 0) killKit(t);
+  else if (!t.down && t.hp <= maxHpOf(t) * WOUNDED) { t.down = true; t.target = null; floatText(t.x, t.y - 44, (t.job === 'warrior' ? 'warrior' : 'worker') + ' wounded! limping home', '#ff8a6b', 13); }
+}
+// Kits die for good: the family shrinks and only a new female can replace them.
+const graves = [];
+function killKit(b) {
+  const i = buddies.indexOf(b); if (i < 0) return;
+  buddies.splice(i, 1);
+  state.fam[b.job] = Math.max(0, state.fam[b.job] - 1);
+  graves.push({ x: b.x, y: b.y, t0: now });
+  floatText(b.x, b.y - 44, '💀 ' + (b.job === 'warrior' ? 'warrior' : b.job === 'worker' ? 'worker' : 'kit') + ' lost!', '#ff5a4a', 18);
+  for (let k = 0; k < 10; k++) chip(b.x + (Math.random() - .5) * 24, b.y - 8, k % 2 ? '#7d6a5a' : '#ff5a4a');
+  shake = Math.max(shake, 5);
+  refreshUI(); save();
 }
 
 // ---------- eagles ----------
@@ -1242,9 +1256,9 @@ function update(dt) {
     const MX = maxHpOf(b);
     b.chomp = Math.max(0, b.chomp - dt * 5); b.jab = Math.max(0, b.jab - dt * 4); b.jabCd -= dt;
     if (inSafeZone(b.x, b.y)) b.hp = Math.min(MX, b.hp + 25 * dt);
-    if (b.down && !isNight() && b.hp >= MX) { b.down = false; b.target = null; }
+    if (b.down && b.hp >= MX) { b.down = false; b.target = null; }
     if (b.down || state.buddyMode === 'sleep' || b.job === 'idle') {
-      // go home to the dam: knocked-out kits rest until morning, sleeping/unassigned ones until given work
+      // go home to the dam: wounded kits until fully healed, sleeping/unassigned ones until given work
       const idx = buddies.indexOf(b), ang = idx * 2.4 + 0.6, rr = 20 + (idx % 4) * 13;
       const hd = nearestDam(b.x, b.y);
       const hx = hd.x + Math.cos(ang) * rr * 1.4, hy = hd.y + 8 + Math.sin(ang) * rr * 0.6;
@@ -1788,6 +1802,12 @@ function draw() {
     drawTree(f, f.x, f.y, fade, 9);
     ctx.restore();
   } });
+  for (let i = graves.length - 1; i >= 0; i--) if (now - graves[i].t0 > 60) graves.splice(i, 1);
+  for (const g of graves) sprites.push({ y: g.y, f: () => {
+    ctx.globalAlpha = Math.min(1, (60 - (now - g.t0)) / 5);
+    ctx.font = '22px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('🪦', g.x, g.y);
+    ctx.globalAlpha = 1;
+  } });
   for (const b of buddies) sprites.push({ y: b.y, f: () => {
     const sc = b.job === 'idle' ? 0.62 : b.job === 'warrior' ? 0.86 : 0.8;
     drawBeaver(b, sc, b.down ? '#7d6a5a' : b.job === 'warrior' ? '#8f5f33' : '#9c6a3a');
@@ -2027,5 +2047,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone };
+window.__beaver = { eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
 })();
