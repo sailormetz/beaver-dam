@@ -47,6 +47,31 @@
   .secBody { display: none; padding: 8px; }
   .sec.open .secBody { display: block; }
   .secBody > .up:last-child { margin-bottom: 0; }
+  .kBudget { background: #2a180b; border-radius: 12px; padding: 8px 10px; margin-bottom: 8px; }
+  .kTop { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .kFreeN { font-size: 38px; font-weight: 900; line-height: 1; color: #d8c8a8; min-width: 44px; text-align: center; }
+  .kBudget.has .kFreeN { color: #ffe08a; text-shadow: 0 0 10px #ffd23f88; }
+  .kFreeL { font-weight: 900; font-size: 16px; line-height: 1.15; }
+  .kFreeL small { font-weight: 400; font-size: 12px; opacity: .8; }
+  .kBar { display: flex; height: 24px; border-radius: 8px; overflow: hidden; border: 2px solid #3b2412; gap: 2px; background: #3b2412; }
+  .kBar span { display: flex; align-items: center; justify-content: center; font: 900 12px Trebuchet MS, sans-serif; color: #2a180b; white-space: nowrap; overflow: hidden; min-width: 4px; }
+  .kRows { display: flex; flex-direction: column; gap: 6px; }
+  .kRow { display: flex; align-items: center; gap: 8px; background: #5b3a1e; border: 2px solid #3b2412; border-radius: 12px; padding: 6px 8px; }
+  .kDot { width: 6px; align-self: stretch; border-radius: 3px; flex: none; }
+  .kIc { font-size: 24px; }
+  .kTx { flex: 1; min-width: 0; }
+  .kTx b { font-size: 14px; }
+  .kTx b i { font-style: normal; font-size: 10px; opacity: .6; }
+  body.touch .kTx b i { display: none; }
+  .kTx small { display: block; font-size: 11px; opacity: .85; line-height: 1.25; }
+  .kN { font-size: 24px; min-width: 30px; text-align: center; color: #ffd98a; }
+  .kRow.zero .kN { opacity: .45; }
+  .kB { width: 46px; height: 46px; border: 2px solid #3b2412; border-radius: 10px; background: #8a5a2e; color: #fff3dc; font: 900 26px Trebuchet MS, sans-serif; line-height: 1; cursor: pointer; box-shadow: 0 3px 0 #3b2412; flex: none; }
+  .kB.plus { background: #3f8f35; }
+  .kVeh { width: 98px; min-height: 46px; border: 2px solid #3b2412; border-radius: 10px; background: #3f8f35; color: #fff3dc; font: 900 13px Trebuchet MS, sans-serif; cursor: pointer; box-shadow: 0 3px 0 #3b2412; flex: none; }
+  .kVeh.park { background: #8a5a2e; }
+  .kB:disabled, .kVeh:disabled, .kAll:disabled { opacity: .35; cursor: default; }
+  .kAll { width: 100%; min-height: 42px; margin-top: 8px; border: 2px solid #3b2412; border-radius: 10px; background: #6b4220; color: #fff3dc; font: 900 13px Trebuchet MS, sans-serif; cursor: pointer; }
   .famVeh { font-size: 12px; margin-top: 6px; color: #bfefff; }
   .famVeh:empty { display: none; }
   .vCard { background: #5b3a1e; border: 2px solid #3b2412; border-radius: 12px; padding: 8px; margin-bottom: 8px; }
@@ -220,6 +245,6 @@
     <li class="desk">Keys: Q/E worker/warrior · R/T truck/harvester out or park · G gear · M map · B build · C canal · V dam · N nursery · X demolition · 1–9 buy</li>
   </ul>
 </div>
-<script src="game.js?v=1797115109"></script>
+<script src="game.js?v=1797115465"></script>
 </body>
 </html>

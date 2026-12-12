@@ -748,8 +748,8 @@ function assign(job, dir) {
   if (isVehJob(job)) return assignVehicle(job, dir);
   let from;
   if (dir < 0) { if (!state.fam[job]) return; from = job; job = 'idle'; }
-  else from = state.fam.idle ? 'idle' : ['worker', 'warrior'].find(j => j !== job && state.fam[j]);
-  if (!from || from === job) return;
+  else { if (!state.fam.idle) return nag('🍼 No free kits: tap − on another job first'); from = 'idle'; }
+  if (from === job) return;
   // prefer someone who's at home and healthy
   const pool = buddies.filter(b => b.job === from).sort((p, q) => (p.down - q.down) || (inSafeZone(q.x, q.y) - inSafeZone(p.x, p.y)));
   const b = pool[0]; if (!b) return;
@@ -885,17 +885,28 @@ const secFam = section('fam', '🦫 Family', true), secVeh = section('veh', '�
 // Family: who's in the family and what they do
 const famEl = document.createElement('div');
 famEl.className = 'fam';
-famEl.innerHTML = `<div class="famIdle">🍼 Kits resting at home: <b id="fIdle">0</b></div>
-  <div class="famJobs">
-    <div class="famJob"><div class="fjName">🪓 Workers <i>[Q]</i></div><div class="fjN" id="fWorker">0</div>
-      <div class="fjBtns"><button data-j="worker" data-d="-1" title="Send one home to rest">−</button><button data-j="worker" data-d="1" title="Make one a worker">+</button></div></div>
-    <div class="famJob"><div class="fjName">🗡️ Warriors <i>[E]</i></div><div class="fjN" id="fWarrior">0</div>
-      <div class="fjBtns"><button data-j="warrior" data-d="-1" title="Send one home to rest">−</button><button data-j="warrior" data-d="1" title="Make one a warrior">+</button></div></div>
-  </div>
-  <div class="famVeh" id="famVeh"></div>
-  <div class="famHint">+ takes a resting kit first, otherwise moves one over from the other job</div>
+// One kit budget: every kit is either free (resting at a dam) or in exactly one job. + only ever uses free kits,
+// − always frees them, so the big "free" number is all you need to watch.
+const KJOBS = [
+  { j: 'worker', ic: '🪓', nm: 'Workers', key: 'Q', col: '#e0a040', ds: 'chomp trees near you and haul wood home' },
+  { j: 'warrior', ic: '🗡️', nm: 'Warriors', key: 'E', col: '#e0604a', ds: 'follow you and fight' },
+  { j: 'trucker', ic: '🚚', nm: 'Truck crew', key: 'R', col: '#5aa8e0', veh: true },
+  { j: 'harvester', ic: '🚜', nm: 'Harvester crew', key: 'T', col: '#7fd37a', veh: true },
+];
+famEl.innerHTML = `<div class="kBudget"><div class="kTop"><span class="kFreeN" id="kFree">0</span><span class="kFreeL">free kits<br><small id="kTotal"></small></span></div>
+  <div class="kBar" id="kBar"></div></div>
+  <div class="kRows">${KJOBS.map(k => `<div class="kRow" id="kr_${k.j}"><span class="kDot" style="background:${k.col}"></span><span class="kIc">${k.ic}</span>
+    <div class="kTx"><b>${k.nm} <i>[${k.key}]</i></b><small class="kDs"></small></div><b class="kN"></b>
+    ${k.veh ? `<button class="kVeh" data-v="${k.j}"></button>` : `<button class="kB" data-j="${k.j}" data-d="-1" aria-label="Free one ${k.nm}">−</button><button class="kB plus" data-j="${k.j}" data-d="1" aria-label="Add one ${k.nm}">+</button>`}</div>`).join('')}</div>
+  <div class="famHint">+ uses a free kit · − frees one · free kits rest at the nearest dam</div>
+  <button class="kAll" id="kAll">🏠 Everyone rests (free every kit)</button>
   <div class="famNote" id="famNote"></div>`;
-famEl.querySelectorAll('button').forEach(b => { b.onclick = () => assign(b.dataset.j, +b.dataset.d); });
+famEl.querySelectorAll('.kB').forEach(b => { b.onclick = () => assign(b.dataset.j, +b.dataset.d); });
+famEl.querySelectorAll('.kVeh').forEach(b => { b.onclick = () => assignVehicle(b.dataset.v, vehicles.some(o => o.kind === b.dataset.v) ? -1 : 1); });
+famEl.querySelector('#kAll').onclick = () => {
+  for (const t of vehicles.slice()) assignVehicle(t.kind, -1);
+  for (const j of ['worker', 'warrior']) while (state.fam[j]) assign(j, -1);
+};
 secFam.appendChild(famEl);
 // Warrior Gear lives in its own menu (⚔️ button, or G): equip anywhere, upgrade at a dam.
 // The dam panel just links to it.
@@ -980,6 +991,39 @@ function buyVehUp(v) {
   for (const t of vehicles) if (t.kind === v.kind) t.hp = Math.min(vehHp(v.kind), t.hp + vehHp(v.kind) * 0.1);
   floatText(player.x, player.y - 50, `${v.ic} ${v.up} Lv${state.vlv[v.kind]}!`, '#ffe08a', 18);
   refreshUI(); save();
+}
+function refreshKits(fs, capN) {
+  const free = state.fam.idle;
+  $('kFree').textContent = free;
+  famEl.querySelector('.kBudget').classList.toggle('has', free > 0);
+  $('kTotal').textContent = `of ${fs} kits · fish for ${capN}`;
+  // the bar: one segment per job, free kits last
+  const segs = KJOBS.map(k => [k.col, state.fam[k.j], k.ic]).concat([['#d8c8a8', free, '🍼']]);
+  $('kBar').innerHTML = fs ? segs.filter(x => x[1]).map(([c, n, ic]) => `<span style="flex:${n};background:${c}">${n / fs > 0.09 ? ic + n : ''}</span>`).join('') : '<span style="flex:1;background:#0003">no kits yet: lead a female ♀ to a dam</span>';
+  const pool = crewPool(), count = list => { const o = {}; for (const b of list) o[b.job] = (o[b.job] || 0) + 1; return o; };
+  for (const k of KJOBS) {
+    const row = $('kr_' + k.j), n = state.fam[k.j];
+    row.querySelector('.kN').textContent = n;
+    row.classList.toggle('zero', !n);
+    if (!k.veh) {
+      row.querySelector('.kDs').textContent = k.ds;
+      row.querySelector('[data-d="-1"]').disabled = !n;
+      row.querySelector('[data-d="1"]').disabled = !free;
+      continue;
+    }
+    const V = VEH[k.j], sz = state.vsize[k.j], t = vehicles.find(o => o.kind === k.j), need = crewOf(k.j), b = row.querySelector('.kVeh');
+    let ds;
+    if (!sz) { ds = `build a ${V.nm} first (Vehicles below)`; b.textContent = 'Not built'; b.disabled = true; }
+    else if (t) { ds = `size ${sz} ${V.nm} is out${t.down ? ' (repairing)' : ''}`; b.textContent = `Park · frees ${t.kits.length}`; b.disabled = false; }
+    else if (pool.length < need) { ds = `size ${sz} needs ${need} kits · you have ${pool.length} not driving`; b.textContent = `Need ${need - pool.length} more`; b.disabled = true; }
+    else {
+      const c = count(pool.slice(0, need)), from = [['idle', 'free'], ['worker', 'workers'], ['warrior', 'warriors']].filter(([j]) => c[j]).map(([j, w]) => `${c[j]} ${w}`).join(' + ');
+      ds = `size ${sz} needs ${need} kits: takes ${from}`; b.textContent = `Send out (${need})`; b.disabled = false;
+    }
+    row.querySelector('.kDs').textContent = ds;
+    b.classList.toggle('park', !!t);
+  }
+  $('kAll').disabled = !(state.fam.worker || state.fam.warrior || vehicles.length);
 }
 function refreshVeh(safeNow) {
   const movable = state.fam.idle + state.fam.worker + state.fam.warrior;
@@ -1089,13 +1133,7 @@ function refreshUI() {
   const capN = popCap(), fs = famSize();
   $('famHud').textContent = `🦫 ${fs}/${capN}`;
   $('sb_fam').textContent = `${fs} / ${capN} 🐟`;
-  $('fIdle').textContent = state.fam.idle; $('fWorker').textContent = state.fam.worker; $('fWarrior').textContent = state.fam.warrior;
-  const crewing = vehicles.map(t => `${VEH[t.kind].ic} ${t.kits.length} driving`).join(' · ');
-  $('famVeh').textContent = crewing;
-  famEl.querySelectorAll('button').forEach(b => {
-    const j = b.dataset.j, up = +b.dataset.d > 0;
-    b.disabled = !up ? !state.fam[j] : !(state.fam.idle || state.fam[j === 'worker' ? 'warrior' : 'worker']);
-  });
+  refreshKits(fs, capN);
   // section badges: how many things you could buy right now
   const canBuy = list => list.filter(b => !b.disabled).length;
   const badge = (id, n, extra = '') => { $('sb_' + id).textContent = (n ? `${n} ⬆` : '') + extra; };
