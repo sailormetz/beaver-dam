@@ -1144,10 +1144,13 @@ const rowStart = r => r * 5 + r * (r - 1);
 // ---------- hunters ----------
 // The hardest foes: humans with muskets, 2 per camp, far from home. They sit around their fire and
 // scan with a vision cone (drawn on the ground, so you can sneak around it). Spot a beaver and the
-// whole camp aims (a visible red line), locks on 0.3s before firing (keep moving to dodge), fires
+// whole camp aims (a red danger lane narrows onto the target), locks 0.5s before firing (step out of the lane to dodge), fires
 // for 40 (a kit dies in 2 shots), reloads, chases a bit, then searches where they last saw you.
 // Up close they aim faster and swing the musket butt at anything within reach, even while reloading.
-const HUNTER_HP = 420, MUSKET_DMG = 40, CLUB_DMG = 18, CLUB_CD = 1.1, HUNTER_SIGHT = 340, HUNTER_FOV = 0.55, AIM_T = 1.1, LOCK_T = 0.3, RELOAD_T = 2.6;
+const HUNTER_HP = 420, MUSKET_DMG = 40, CLUB_DMG = 18, CLUB_CD = 1.1, HUNTER_SIGHT = 340, HUNTER_FOV = 0.55, RELOAD_T = 2.6;
+// Aiming: AIM_T to fire (AIM_CLOSE within 120px). The last LOCK_T of it the aim is frozen, so that's your window to dodge.
+const AIM_T = 1.3, AIM_CLOSE = 0.8, LOCK_T = 0.5;
+const MUSKET_W = 16, LANE_W = 22; // hit half-width around the shot line; the drawn danger lane is a bit wider, to be fair
 const HUNTER_CHUNK = 24, CAMP_RESPAWN = 300, HUNTER_LEASH = 800, HUNTER_MIN_D = 38;
 const camps = [];   // { key, x, y, hunters: [], dead }
 const hunters = [];
@@ -1206,7 +1209,7 @@ function fireMusket(h) {
     const dx = t.x - mx, dy = t.y - my, al = dx * Math.cos(ang) + dy * Math.sin(ang);
     if (al < 0 || al > along) continue;
     const perp = Math.abs(-dx * Math.sin(ang) + dy * Math.cos(ang));
-    if (perp < (t.truck ? 30 : 16) && clearLine(mx, my, t.x, t.y, 1)) { hit = t; along = al; }
+    if (perp < (t.truck ? MUSKET_W + 14 : MUSKET_W) && clearLine(mx, my, t.x, t.y, 1)) { hit = t; along = al; }
   }
   shots.push({ x1: mx, y1: my, x2: mx + Math.cos(ang) * along, y2: my + Math.sin(ang) * along, t0: now });
   for (let i = 0; i < 8; i++) parts.push({ x: mx, y: my - 6, vx: Math.cos(ang) * 60 + (Math.random() - .5) * 50, vy: Math.sin(ang) * 60 - 30 - Math.random() * 30, life: 0.8, t: 0, c: i % 2 ? '#ddd' : '#aaa', s: 4 + Math.random() * 4 });
@@ -1281,8 +1284,8 @@ function updateHunters(dt) {
       if (!h.locked) turnTo(h, Math.atan2(T.y - h.y, T.x - h.x), 5);
       if (hunterSees(h, T, true)) { h.lx = T.x; h.ly = T.y; }
       else if (!h.locked) { h.st = 'search'; h.t = 0; continue; }
-      const aimT = Math.hypot(T.x - h.x, T.y - h.y) < 120 ? 0.6 : AIM_T;
-      if (!h.locked && h.t >= aimT - LOCK_T) { h.locked = true; h.aimX = T.x; h.aimY = T.y; }
+      const aimT = h.aimT = Math.hypot(T.x - h.x, T.y - h.y) < 120 ? AIM_CLOSE : AIM_T;
+      if (!h.locked && h.t >= aimT - LOCK_T) { h.locked = true; h.aimX = T.x; h.aimY = T.y; if (T === player) floatText(player.x, player.y - 48, '⚠️ DODGE!', '#ff5a4a', 18); }
       if (h.t >= aimT) { fireMusket(h); h.st = 'reload'; h.t = 0; h.locked = false; }
     } else if (h.st === 'reload') {
       const d = Math.hypot(T.x - h.x, T.y - h.y), sees = hunterSees(h, T, true);
@@ -2014,6 +2017,36 @@ function drawHunter(h) {
   }
   if (h.st === 'search') { ctx.font = '900 18px Trebuchet MS, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#ffd23f'; ctx.fillText('?', h.x, h.y - 50); }
 }
+// The shot telegraph. While tracking, a red lane narrows from wide onto the target and a reticle
+// ring closes in (how full it is = how soon the lock comes). Once locked the lane freezes at the
+// real hit width and flashes: anything inside it when the musket fires gets hit, so step out.
+function drawAimLane(h, range) {
+  const aimT = h.aimT || AIM_T, lockAt = Math.max(0.01, aimT - LOCK_T);
+  const p = h.locked ? 1 : Math.min(1, h.t / lockAt);
+  const tx = h.locked ? h.aimX : h.target.x, ty = h.locked ? h.aimY : h.target.y;
+  const ang = Math.atan2(ty - h.y, tx - h.x), c = Math.cos(ang), sn = Math.sin(ang);
+  const mx = h.x + c * 50, my = h.y - 8 + sn * 50, L = range * 1.4;
+  const near = h.locked ? LANE_W : LANE_W * 0.5, far = h.locked ? LANE_W : LANE_W + (1 - p) * 90;
+  const flash = h.locked ? 0.5 + 0.5 * Math.sin(now * 40) : 0;
+  ctx.fillStyle = h.locked ? `rgba(255,40,30,${0.28 + 0.22 * flash})` : `rgba(255,60,40,${0.1 + 0.18 * p})`;
+  ctx.beginPath();
+  ctx.moveTo(mx - sn * near, my + c * near); ctx.lineTo(mx + c * L - sn * far, my + sn * L + c * far);
+  ctx.lineTo(mx + c * L + sn * far, my + sn * L - c * far); ctx.lineTo(mx + sn * near, my - c * near);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = h.locked ? 'rgba(255,30,20,0.95)' : `rgba(255,70,50,${0.4 + 0.4 * p})`;
+  ctx.lineWidth = h.locked ? 3 : 2; if (!h.locked) ctx.setLineDash([8, 6]);
+  ctx.beginPath();
+  ctx.moveTo(mx - sn * near, my + c * near); ctx.lineTo(mx + c * L - sn * far, my + sn * L + c * far);
+  ctx.moveTo(mx + sn * near, my - c * near); ctx.lineTo(mx + c * L + sn * far, my + sn * L - c * far);
+  ctx.stroke(); ctx.setLineDash([]);
+  // reticle on the target: closes as the lock nears; once locked it marks the frozen aim point
+  const rr = h.locked ? LANE_W : LANE_W + (1 - p) * 55;
+  ctx.strokeStyle = h.locked ? 'rgba(255,30,20,0.95)' : 'rgba(255,90,60,0.85)'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(tx, ty, rr, 0, 7); ctx.stroke();
+  for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + now * (h.locked ? 0 : 3); ctx.beginPath(); ctx.moveTo(tx + Math.cos(a) * (rr - 7), ty + Math.sin(a) * (rr - 7)); ctx.lineTo(tx + Math.cos(a) * (rr + 7), ty + Math.sin(a) * (rr + 7)); ctx.stroke(); }
+  ctx.font = '900 22px Trebuchet MS, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillStyle = h.locked ? '#ff2a1a' : '#ff5a4a'; ctx.fillText(h.locked ? '‼' : '!', h.x, h.y - 50);
+}
 // vision cones, aim lines and musket flashes: drawn over the night so you can always see them
 function drawHunterSight() {
   const range = sightOf();
@@ -2026,15 +2059,7 @@ function drawHunterSight() {
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.arc(h.x, h.y, range, h.a - HUNTER_FOV, h.a + HUNTER_FOV); ctx.closePath(); ctx.fill();
     ctx.strokeStyle = `rgba(${col},0.55)`; ctx.lineWidth = 2; ctx.setLineDash([10, 8]); ctx.stroke(); ctx.setLineDash([]);
-    if (h.st === 'aim' && h.t >= 0 && h.target) { // aiming: a red line, solid once locked (move!)
-      const tx = h.locked ? h.aimX : h.target.x, ty = h.locked ? h.aimY : h.target.y;
-      const ang = Math.atan2(ty - h.y, tx - h.x), L = range * 1.4;
-      ctx.strokeStyle = h.locked ? 'rgba(255,40,30,0.95)' : 'rgba(255,60,40,0.55)';
-      ctx.lineWidth = h.locked ? 2.5 : 1.5; if (!h.locked) ctx.setLineDash([6, 6]);
-      ctx.beginPath(); ctx.moveTo(h.x + Math.cos(ang) * 50, h.y - 8 + Math.sin(ang) * 50); ctx.lineTo(h.x + Math.cos(ang) * L, h.y + Math.sin(ang) * L); ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.font = '900 22px Trebuchet MS, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#ff5a4a'; ctx.fillText('!', h.x, h.y - 50);
-    }
+    if (h.st === 'aim' && h.t >= 0 && h.target) drawAimLane(h, range);
   }
   for (const sh of shots) {
     const f = 1 - (now - sh.t0) / 0.25;
