@@ -209,6 +209,7 @@ const state = {
   fam: { idle: 0, worker: 0, warrior: 0 }, // kits by job
   mates: 0,      // females found so far (each one is farther out)
   mate: null,    // { st: 'wild'|'follow'|'nest', x, y, t }
+  bundle: false, // the 10k wood bundle outside the dam has been picked up
   felled: new Set(),
   px: (START_CX + 0.5) * CELL, py: 0.5 * CELL,
 };
@@ -312,6 +313,7 @@ function load() {
     else if (state.lv.buddy) state.fam.worker = state.lv.buddy; // old saves: bought buddies become workers
     delete state.lv.buddy;
     state.mates = s.mates || 0;
+    state.bundle = !!s.bundle;
     if (s.mate && typeof s.mate.x === 'number') state.mate = s.mate;
     state.buddyMode = s.buddyMode === 'sleep' ? 'sleep' : 'work';
     state.cycle = typeof s.cycle === 'number' ? s.cycle % CYCLE : 0;
@@ -324,7 +326,7 @@ function save() {
   const r = n => Math.round(n * 100) / 100;
   setCookie('db_save', encodeURIComponent(JSON.stringify({
     wood: r(state.wood), carry: r(state.carry), total: r(state.total), felledCount: state.felledCount,
-    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates,
+    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates, bundle: state.bundle,
     mate: state.mate && { st: state.mate.st === 'follow' ? 'follow' : state.mate.st, x: Math.round(state.mate.x), y: Math.round(state.mate.y), t: Math.round(state.mate.t || 0) }, px: Math.round(state.px), py: Math.round(state.py),
   })));
   if (state.felled.size !== savedFelled) {
@@ -864,6 +866,18 @@ function update(dt) {
     state.carry = 0; depositT = now; shake = Math.max(shake, 4);
   }
 
+  // the big wood bundle just outside the dam: straight into the stash, no carrying
+  if (!state.bundle) {
+    const bp = bundlePos();
+    if (Math.hypot(player.x - bp.x, player.y - bp.y) < 40) {
+      state.bundle = true; state.wood += 10000; state.total += 10000;
+      floatText(bp.x, bp.y - 40, '+10,000 🪵 STASHED!', '#7fffa0', 28);
+      for (let i = 0; i < 40; i++) chip(bp.x + (Math.random() - .5) * 50, bp.y - Math.random() * 20, i % 2 ? '#8b5a2b' : '#e1b77e');
+      shake = Math.max(shake, 8);
+      refreshUI(); save();
+    }
+  }
+
   // healing: fast at the dam, slow trickle elsewhere once you've been left alone a bit
   const atDam = Math.hypot(player.x - DAM_X, player.y - DAM_Y) < damZone();
   if (player.hp < MAX_HP) {
@@ -1257,6 +1271,25 @@ function drawBeaver(b, scale, tint) {
   ctx.restore();
 }
 
+const bundlePos = () => ({ x: DAM_X + damZone() + 40, y: DAM_Y + 20 });
+function drawBundle() {
+  const { x, y } = bundlePos(), bob = Math.sin(now * 3) * 2;
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.beginPath(); ctx.ellipse(x, y + 4, 26, 9, 0, 0, 7); ctx.fill();
+  // stacked logs: 3 on the bottom, 2, then 1
+  for (const [row, n] of [[0, 3], [1, 2], [2, 1]]) for (let i = 0; i < n; i++) {
+    const lx = x + (i - (n - 1) / 2) * 13, ly = y - 4 - row * 9;
+    ctx.fillStyle = '#8b5a2b'; ctx.fillRect(lx - 6, ly - 4.5, 12, 9);
+    ctx.fillStyle = '#e1b77e'; ctx.beginPath(); ctx.arc(lx, ly, 4.5, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#a8764a'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(lx, ly, 2, 0, 7); ctx.stroke();
+  }
+  // rope
+  ctx.fillStyle = '#d9c38a'; ctx.fillRect(x - 21, y - 14, 42, 3);
+  ctx.font = '900 13px Trebuchet MS, sans-serif'; ctx.textAlign = 'center';
+  ctx.lineWidth = 4; ctx.strokeStyle = '#3b2412';
+  ctx.strokeText('10K 🪵', x, y - 36 + bob); ctx.fillStyle = '#ffd98a'; ctx.fillText('10K 🪵', x, y - 36 + bob);
+}
+
 function drawMate(m) {
   drawBeaver(m, 0.85, '#a4683c');
   ctx.textAlign = 'center';
@@ -1421,6 +1454,7 @@ function draw() {
     }
   } });
   if (state.mate) { const m = state.mate; sprites.push({ y: m.y, f: () => drawMate(m) }); }
+  if (!state.bundle) sprites.push({ y: bundlePos().y, f: drawBundle });
   for (const l of leavers) sprites.push({ y: l.y, f: () => { ctx.save(); ctx.globalAlpha = Math.max(0, 1 - l.t / 4); drawBeaver(l, 0.85, '#a4683c'); ctx.restore(); } });
   for (const w of wolves) sprites.push({ y: w.y, f: () => {
     drawWolf(w);
