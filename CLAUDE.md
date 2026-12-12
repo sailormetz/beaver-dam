@@ -85,6 +85,11 @@ Run `git commit` then `git push` to `main`. Pages updates in about a minute.
   - Active day and night. `eagleTerritory(kx, ky)` places at most one per 20×20-cell chunk: none within about 22 cells of home, and more likely farther out. Territories overlapping a dam ring are skipped.
   - States: `circle` → `hunt` (a beaver comes within `EAGLE_AGGRO`) → `dive` (25 damage) → `perch` (0.7s on the ground) → `climb` → `hunt`.
   - They give up past `EAGLE_LEASH` from their territory or at a safe zone. They have 260 HP and can only be speared while low (`alt < 0.5`), so warriors guard the eagle's target while it's high. A killed territory stays empty for 4 minutes (`deadEagles`, not saved).
+- **Hunters:**
+  - Camps come from `huntCamp(kx, ky)` (memoised, one possible camp per 24×24-cell chunk, ≥ `HUNTER_MIN_D` 38 cells out, never on cliffs or near the river). `campClearing` keeps trees off the 5×5 cells around each camp (it's checked inside `treeAt`). Camps near the player live in `camps`, each with 2 `hunters`, and none spawn within a dam ring + 350. Not saved; `deadCamps` refills an emptied camp after `CAMP_RESPAWN` (300s), and only when you're more than 900px away.
+  - States: `watch` (sweep the cone around the fire, stroll to posts) → `aim` (whole camp via `alertCamp`, `AIM_T` 1.1s or 0.6s within 120px, locks the aim point `LOCK_T` 0.3s before firing) → `reload` (`RELOAD_T` 2.6s, chases) → `search` (walks to the last seen spot) → `return`. `hunterSees` = cone (`HUNTER_FOV` ±0.55 rad, `sightOf()` 340 or ×0.7 at night) + `clearLine` past cliffs, or within 55px. Leash 800 from camp.
+  - `fireMusket` raycasts from the muzzle to the locked point and hits the first beaver target within 16px of the line (30 for trucks) for `MUSKET_DMG` 40. Clubbing within 55px: `CLUB_DMG` 18 every 1.1s. `HUNTER_HP` 420; warriors attack via `hitHunter`.
+  - Drawing: `drawCampGround`, `drawTent`, `drawHunter` (1.35× scale), and `drawHunterSight` (cones, aim lines, tracers), which runs after `drawNight` so the cones stay visible.
 - **Damage:** `hurtPlayer` does nothing inside a safe zone or while invulnerable. `faint()` sends you to the nearest dam with full HP, 2.5s of invulnerability and no loss of progress. `hurtBeaver(t, amt)` routes damage to the player or a kit.
 
 ## Conventions and preferences
