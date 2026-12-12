@@ -7,7 +7,7 @@ A "stupid, mindless" 2D browser game: a beaver chomps an infinite procedural for
 
 ## Files
 
-- `index.html`: all CSS, the HUD (day/night ring, stash, tree and family count, HP and carry bars), the Family & Upgrades `#panel`, the `#build` menu and the help line. It loads `game.js?v=<timestamp>`.
+- `index.html`: all CSS, the HUD (day/night ring, stash, tree and family count, HP and carry bars), the Family & Upgrades `#panel`, the `#build` menu, and the `#helpBtn` ? button (bottom right) that toggles the `#help` card. It loads `game.js?v=<timestamp>`.
 - `game.js`: the whole game in one IIFE (about 2,000 lines), plain Canvas 2D. There is no build step, framework or dependency.
 - `README.md`: player-facing mechanics. Keep it in step when gameplay changes.
 - `scripts/pre-commit`: the cache-busting hook (see Deploying).
@@ -35,7 +35,7 @@ Run `git commit` then `git push` to `main`. Pages updates in about a minute.
 
 ## Saving (do not break players' saves)
 
-- **Cookie `db_save`**: URI-encoded JSON of `wood, carry, total, felledCount, lv{teeth,carry,jaw,speed,spear,kteeth,kcarry,timber,dam}, hp, cycle, buddyMode, fam{idle,worker,warrior,trucker}, mates, fem[[st 0 wild|1 follow|2 nest, x, y, t], ...], px, py, kv`. `kv` is a save-format version (currently 1). Keep it small, because cookies ride along on every request.
+- **Cookie `db_save`**: URI-encoded JSON of `wood, carry, total, felledCount, lv{teeth,carry,jaw,speed,spear,kteeth,kcarry,timber,dam}, hp, cycle, buddyMode, fam{idle,worker,warrior,trucker,harvester}, mates, fem[[st 0 wild|1 follow|2 nest, x, y, t], ...], px, py, kv`. `kv` is a save-format version (currently 1). Keep it small, because cookies ride along on every request.
 - **localStorage `db_forest`**: the felled-tree map, one 256-bit bitmap per 16×16-cell chunk, base64-encoded (`encodeFelled`/`decodeFelled`). Felled trees never grow back.
 - **localStorage `db_build`**: `{c: ['cx,cy', ...] canal cells, x: ['cx,cy', ...] blasted cliff cells, d: [[cx,cy,lv,pdx,pdy], ...] built dams}`. It's written only when `buildDirty` is set.
 - **Cookie `db_build_open`**: whether the build menu is open.
@@ -73,7 +73,8 @@ Run `git commit` then `git push` to `main`. Pages updates in about a minute.
   - **Demolition** (X): `blastSpot()` picks the nearest cliff cell within 1.5 cells of the player that has 4-way water next to it. `placeBlast()` charges `BLAST_COST` (800) and queues a `blasts` entry. `updateBlasts` walks the 2-beaver crew in from the water cell, plants at `FUSE_AT` (1s) and runs it back out; `boom()` fires at `BOOM_AT` (3.5s): it adds the cell to `blasted`, clears kit paths, and hits everything within `BLAST_R` (100px) (enemies 120, beavers 30). `terrain()` treats `blasted` cells as open ground, `treeAt` keeps them tree-free, and the ground pass draws rubble there.
 - **Family:**
   - Kits are counted by job in `state.fam` and live as objects in `buddies` (rebuilt by `syncBuddies`).
-  - **Truckers:** `fam.trucker` counts kits (always a multiple of `TRUCK_KITS` = 4). They stay in `buddies` with job `trucker` but aren't drawn, targeted or moved on their own: `trucks` holds `{x, y, a, hp, down, kits}`, rebuilt from them by `syncTrucks` on load, created/parked by `assignTruck(±1)`, driven by `updateTrucks` (convoy behind the player via `kitWalk`), drawn by `drawTruck`. `cap()` = pouch × (1 + `TRUCK_BOOST` 2 × `activeTrucks()`), where active means not wounded and not on SLEEP. Trucks are wolf/eagle targets (`hurtTruck`, 240 HP, wounded at 50%, wreck = `killKit` × 4).
+  - **Vehicles (truckers and harvesters):** `fam.trucker` / `fam.harvester` count kits (multiples of `VEH[kind].kits`: 4 and 8). They stay in `buddies` with job `trucker`/`harvester` (`isVehJob`) but aren't drawn, targeted or moved on their own: `vehicles` holds `{kind, x, y, a, hp, down, kits}`, rebuilt from them by `syncVehicles` on load, created/parked by `assignVehicle(kind, ±1)` (R / T), driven by `updateTrucks` (trucks in a convoy behind the player via `kitWalk`; harvesters via `updateHarvester`), drawn by `drawTruck` / `drawHarvester`.
+  - **Harvester:** stays `115px` ahead of the player along `player.a` (several fan out sideways 84px apart). After `playerIdle` > 0.8s each claims the nearest standing tree within 260px (`t.goal`) and drives to it. Every `HARV_CD` (0.25s) its cutter (38px ahead) hits up to `HARV_TREES` (5) trees within `HARV_REACH` (70) for `harvDmg()` = 4 + 4 × `dmg(lv.teeth)`; the wood goes into the player's pouch (`damage` with no `by`). `HARV_HP` 480. `cap()` = pouch × (1 + `TRUCK_BOOST` 2 × `activeTrucks()`), where active means not wounded and not on SLEEP. Vehicles are wolf/eagle/hunter targets (`hurtTruck`, wounded at 50%, a wreck runs `killKit` on every kit aboard).
   - Jobs: `idle` rests at the nearest dam, `worker` chomps trees near the player into its own `b.carry` (cap `kitCap(lv.kcarry)`, damage `kitDmg(lv.kteeth)`; `damage`/`fell` take a `by` kit so the wood lands in its pouch, TIMBER chains included), then sets `b.hauling` and walks to `nearestDam`; any kit inside a dam ring deposits its pouch × `damMult`. Kit pouches aren't saved, `warrior` runs `warriorAI`. `assign(job, ±1)` moves one kit between jobs.
   - Global `state.buddyMode` is 'work' or 'sleep'; sleep sends everyone home.
   - Kits die permanently. At ≤ `WOUNDED` (50%) HP a kit is `down`: it limps home, stays targetable by wolves and eagles until inside a ring, and returns to work once fully healed. At 0 HP `killKit` removes it from `buddies` and `state.fam` and leaves a fading 🪦 (`graves`, not saved).

@@ -36,12 +36,6 @@
   .up .ds { font-size: 11px; opacity: .85; }
   .up .cost { font-weight: 900; font-size: 13px; color: #ffd98a; white-space: nowrap; }
   .up .key { font-size: 10px; opacity: .6; }
-  #help { position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%); color: #fff8e6; font-size: 13px; background: #0005; padding: 6px 12px; border-radius: 20px; pointer-events: none; transition: opacity 1s; }
-  body.panelOpen #help, #build.open ~ #help { opacity: 0; transition: none; }
-  #help .mob { display: none; }
-  body.touch #help .mob { display: inline; }
-  body.touch #help .desk { display: none; }
-  body.touch #help { display: block; bottom: auto; top: 50%; transform: translate(-50%, 80px); white-space: nowrap; max-width: 92vw; white-space: normal; text-align: center; }
   .fam { background: #3b2412aa; border: 2px solid #3b2412; border-radius: 10px; padding: 6px 8px; margin-bottom: 8px; font-size: 13px; }
   .famHead { display: flex; justify-content: space-between; font-weight: 900; color: #ffd98a; margin-bottom: 4px; }
   .famIdle { margin: 2px 0 6px; }
@@ -61,6 +55,17 @@
   .fjBtns button:disabled { opacity: .35; cursor: default; }
   .famHint { font-size: 10px; opacity: .6; margin-top: 5px; text-align: center; }
   .famNote { font-size: 11px; color: #ffcfe6; margin-top: 4px; line-height: 1.3; }
+  #helpBtn { position: fixed; right: 12px; bottom: 12px; width: 40px; height: 40px; border-radius: 50%; border: 2px solid #3b2412; background: #5b3a1ecc; color: #ffd98a; font: 900 20px Trebuchet MS, sans-serif; cursor: pointer; z-index: 6; box-shadow: 0 3px 0 #2a180b; }
+  body.panelOpen #helpBtn { display: none; }
+  #help { position: fixed; right: 12px; bottom: 62px; width: 320px; max-width: calc(100vw - 24px); max-height: calc(100vh - 90px); overflow-y: auto; background: #5b3a1ef2; border: 3px solid #3b2412; border-radius: 14px; padding: 10px 14px; color: #fff3dc; font-size: 13px; z-index: 7; box-shadow: 0 6px 0 #2a180b; }
+  #help.hidden { display: none; }
+  #help h3 { margin: 0 0 6px; color: #ffd98a; font-size: 15px; text-transform: uppercase; letter-spacing: 2px; }
+  #help ul { margin: 0; padding-left: 16px; }
+  #help li { margin: 4px 0; line-height: 1.35; }
+  #helpX { position: absolute; top: 6px; right: 8px; width: 32px; height: 32px; background: none; border: 0; color: #ffd98a; font-size: 18px; cursor: pointer; }
+  #help .mob { display: none; }
+  body.touch #help .mob { display: inline; }
+  body.touch #help .desk { display: none; }
   #build { position: fixed; left: 12px; bottom: 12px; width: 230px; }
   #buildMenu { display: none; background: #5b3a1ecc; border: 3px solid #3b2412; border-radius: 14px; padding: 8px 8px 2px; margin-bottom: 6px; color: #fff3dc; box-shadow: 0 6px 0 #2a180b; }
   #build.open #buildMenu { display: block; }
@@ -105,7 +110,21 @@
   </div>
   <button id="buildBtn">🔨 Build <span class="key">[B]</span></button>
 </div>
-<div id="help"><span class="desk">WASD / arrows to waddle · walk into trees to chomp · haul wood back to the dam · 🐝 avoid wasp nests · 🦅 steer clear of circling eagles · 🎯 stay out of hunters' vision cones · 🐺 hide at the dam at night · 💕 find females (faint pink arrows), lead up to 3 home at once · Q/E/R: worker/warrior/trucker · B: build canals, new dams &amp; 🧨 blow up cliffs (X) · 1–9 to buy · U or the 🛠️ button under a dam: upgrades (only inside a dam ring)</span><span class="mob">Hold &amp; drag anywhere to steer · walk into trees to chomp · haul wood to the dam · avoid wasps · hide at the dam at night · 🛠️ tap the button under a dam for upgrades · 💕 follow the faint pink arrows to females</span></div>
-<script src="game.js?v=1797110741"></script>
+<button id="helpBtn" aria-label="How to play">?</button>
+<div id="help" class="hidden">
+  <button id="helpX" aria-label="Close help">✕</button>
+  <h3>How to play</h3>
+  <ul>
+    <li><span class="desk">WASD / arrows to waddle</span><span class="mob">Hold &amp; drag anywhere to steer</span> · walk into trees to chomp</li>
+    <li>Haul wood back to a dam to stash it</li>
+    <li>🐝 avoid wasp nests · 🦅 steer clear of eagles · 🎯 stay out of hunters' vision cones</li>
+    <li>🐺 wolves come at night: hide inside a dam ring</li>
+    <li>💕 find females (faint pink arrows), lead up to 3 home at once for kits</li>
+    <li>🛠️ upgrades and family jobs: the button under a dam<span class="desk"> or U</span> (inside a dam ring)</li>
+    <li>🔨 Build: dig canals, new dams, 🧨 blow up cliffs</li>
+    <li class="desk">Keys: Q/E/R/T worker/warrior/trucker/harvester · B build · C canal · V dam · X demolition · 1–9 buy</li>
+  </ul>
+</div>
+<script src="game.js?v=1797111015"></script>
 </body>
 </html>
