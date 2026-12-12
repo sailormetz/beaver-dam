@@ -127,6 +127,95 @@ function cliffPush(e, rad) {
   }
 }
 
+// ---------- kit pathfinding (around cliffs) ----------
+// Kits walk straight at their goal while nothing blocks the way. When a cliff is in the way they
+// follow an A* path over the cell grid (8-way, no corner cutting), re-planned when the goal moves.
+// Is the straight line clear of cliffs for a body of radius r?
+function clearLine(x0, y0, x1, y1, r = 14) {
+  const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy);
+  if (len < 1) return true;
+  const nx = -dy / len * r, ny = dx / len * r, steps = Math.ceil(len / 14);
+  for (let i = 0; i <= steps; i++) {
+    const x = x0 + dx * i / steps, y = y0 + dy * i / steps;
+    if (isCliff(Math.floor(x / CELL), Math.floor(y / CELL)) ||
+        isCliff(Math.floor((x + nx) / CELL), Math.floor((y + ny) / CELL)) ||
+        isCliff(Math.floor((x - nx) / CELL), Math.floor((y - ny) / CELL))) return false;
+  }
+  return true;
+}
+const NAV_MAX = 6000; // node budget per search (~a 75-cell-wide area)
+function findPath(x0, y0, x1, y1) {
+  const sx = Math.floor(x0 / CELL), sy = Math.floor(y0 / CELL);
+  let gx = Math.floor(x1 / CELL), gy = Math.floor(y1 / CELL);
+  if (isCliff(gx, gy)) { // goal inside a cliff (e.g. a dam spot hugging one): aim for a free neighbour
+    let best = null, bd = 1e9;
+    for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) if (!isCliff(gx + ox, gy + oy)) { const d = Math.hypot(gx + ox - sx, gy + oy - sy); if (d < bd) { bd = d; best = [gx + ox, gy + oy]; } }
+    if (!best) return null; [gx, gy] = best;
+  }
+  const K = (x, y) => x * 100003 + y;
+  const h = (x, y) => { const ax = Math.abs(x - gx), ay = Math.abs(y - gy); return Math.max(ax, ay) + 0.414 * Math.min(ax, ay); };
+  const g = new Map(), from = new Map(), heap = [];
+  const push = n => { heap.push(n); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p].f <= n.f) break; heap[i] = heap[p]; i = p; } heap[i] = n; };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1].f < heap[c].f) c++; if (heap[c].f >= last.f) break; heap[i] = heap[c]; i = c; } heap[i] = last; } return top; };
+  g.set(K(sx, sy), 0); push({ x: sx, y: sy, f: h(sx, sy) });
+  let n = 0, found = false;
+  while (heap.length && n++ < NAV_MAX) {
+    const c = pop(), ck = K(c.x, c.y), cg = g.get(ck);
+    if (c.x === gx && c.y === gy) { found = true; break; }
+    if (c.f - h(c.x, c.y) > cg + 1e-6) continue; // stale heap entry
+    for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+      if (!ox && !oy) continue;
+      const nx = c.x + ox, ny = c.y + oy;
+      if (isCliff(nx, ny)) continue;
+      if (ox && oy && (isCliff(c.x + ox, c.y) || isCliff(c.x, c.y + oy))) continue; // no corner cutting
+      const ng = cg + (ox && oy ? 1.414 : 1), nk = K(nx, ny);
+      if (ng < (g.has(nk) ? g.get(nk) : Infinity)) { g.set(nk, ng); from.set(nk, [c.x, c.y]); push({ x: nx, y: ny, f: ng + h(nx, ny) }); }
+    }
+  }
+  if (!found) return null;
+  const path = [];
+  for (let x = gx, y = gy; x !== sx || y !== sy;) {
+    path.push([(x + 0.5) * CELL, (y + 0.5) * CELL]);
+    [x, y] = from.get(K(x, y));
+  }
+  path.reverse();
+  path[path.length - 1] = [x1, y1];
+  return path;
+}
+// Where should kit b head next on its way to (tx, ty)? Returns a point; null if unreachable.
+function navTo(b, tx, ty) {
+  const nv = b.nav || (b.nav = { at: -9, gx: 0, gy: 0, path: null, fail: false });
+  const goalMoved = Math.hypot(tx - nv.gx, ty - nv.gy) > CELL * 1.5;
+  if (goalMoved || now - nv.at > 0.4) {
+    nv.at = now;
+    if (clearLine(b.x, b.y, tx, ty)) { nv.path = null; nv.fail = false; nv.gx = tx; nv.gy = ty; }
+    else if (goalMoved || !nv.path || now - (nv.plan || -9) > 3) {
+      nv.gx = tx; nv.gy = ty; nv.plan = now;
+      nv.path = findPath(b.x, b.y, tx, ty); nv.fail = !nv.path;
+    }
+    // shortcut: skip waypoints we can already see past
+    while (nv.path && nv.path.length > 1 && clearLine(b.x, b.y, nv.path[1][0], nv.path[1][1])) nv.path.shift();
+  }
+  if (nv.fail) return null;
+  if (!nv.path) return [tx, ty];
+  while (nv.path.length > 1 && Math.hypot(nv.path[0][0] - b.x, nv.path[0][1] - b.y) < 18) nv.path.shift();
+  return nv.path[0];
+}
+// Walk kit b toward (tx, ty) at speed sp, around cliffs. Stops within `stop` px.
+// Returns false if no path was found (it then walks straight and slides along the cliff, as before).
+function kitWalk(b, tx, ty, sp, dt, stop = 6) {
+  const d0 = Math.hypot(tx - b.x, ty - b.y);
+  b.moving = false;
+  if (d0 <= stop) return true;
+  const w = navTo(b, tx, ty) || [tx, ty];
+  const dx = w[0] - b.x, dy = w[1] - b.y, d = Math.hypot(dx, dy);
+  if (d < 0.5) return true;
+  const step = Math.min(d, sp * swim(b.x, b.y) * dt);
+  b.a = Math.atan2(dy, dx); b.x += dx / d * step; b.y += dy / d * step;
+  b.moving = true; b.walk += step * 0.08; cliffPush(b, 12);
+  return !b.nav.fail;
+}
+
 // ---------- biomes (purely visual) ----------
 // The world drifts into a different look in each direction: north = snow, east = pine forest,
 // south = marsh, west = colorful autumn woods. Blending starts ~18 cells out and is complete
@@ -376,8 +465,8 @@ function load() {
     } catch (e) {}
     if (!s) return;
     Object.assign(state.lv, s.lv || {});
-    // old saves: workers used to chomp with the player's teeth, so start Kit Teeth there
-    if (s.lv && s.lv.kteeth === undefined) state.lv.kteeth = s.lv.teeth || 0;
+    // Kit Teeth briefly started at the player's teeth level; saves from before kv 1 start it from scratch
+    if (!s.kv) state.lv.kteeth = 0;
     if (s.fam) Object.assign(state.fam, s.fam);
     else if (state.lv.buddy) state.fam.worker = state.lv.buddy; // old saves: bought buddies become workers
     delete state.lv.buddy;
@@ -394,7 +483,7 @@ function save() {
   const r = n => Math.round(n * 100) / 100;
   setCookie('db_save', encodeURIComponent(JSON.stringify({
     wood: r(state.wood), carry: r(state.carry), total: r(state.total), felledCount: state.felledCount,
-    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates,
+    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates, kv: 1,
     mate: state.mate && { st: state.mate.st === 'follow' ? 'follow' : state.mate.st, x: Math.round(state.mate.x), y: Math.round(state.mate.y), t: Math.round(state.mate.t || 0) }, px: Math.round(state.px), py: Math.round(state.py),
   })));
   if (buildDirty) {
@@ -986,14 +1075,9 @@ function warriorAI(b, dt) {
     const ang = player.a + Math.PI + (k - (inRow - 1) / 2) * step;
     tx = player.x + Math.cos(ang) * rad; ty = player.y + Math.sin(ang) * rad; reach = 10;
   }
-  const dx = tx - b.x, dy = ty - b.y, d = Math.hypot(dx, dy);
-  b.moving = false;
-  if (foe || d > reach) b.a = Math.atan2(dy, dx);
-  if (d > reach) {
-    const fromP = Math.hypot(b.x - player.x, b.y - player.y);
-    const s = Math.min(d / dt, spd * (fromP > 350 ? 1.6 : 1) * swim(b.x, b.y));
-    b.x += dx / d * s * dt; b.y += dy / d * s * dt; b.moving = true; b.walk += dt * s * 0.08; cliffPush(b, 12);
-  }
+  const fromP = Math.hypot(b.x - player.x, b.y - player.y);
+  kitWalk(b, tx, ty, spd * (fromP > 350 ? 1.6 : 1), dt, reach);
+  if (foe && !b.moving) b.a = Math.atan2(ty - b.y, tx - b.x);
   const fd = foe ? Math.hypot(foe.x - b.x, foe.y - b.y) : Infinity;
   if (foe && b.jabCd <= 0 && fd < (kind === 'wasp' ? 32 : 46) && (kind !== 'eagle' || foe.alt < 0.5)) { // eagles: only when they swoop low
     b.jabCd = JAB_CD; b.jab = 1;
@@ -1291,10 +1375,8 @@ function update(dt) {
       const idx = buddies.indexOf(b), ang = idx * 2.4 + 0.6, rr = 20 + (idx % 4) * 13;
       const hd = nearestDam(b.x, b.y);
       const hx = hd.x + Math.cos(ang) * rr * 1.4, hy = hd.y + 8 + Math.sin(ang) * rr * 0.6;
-      const dx = hx - b.x, dy = hy - b.y, d = Math.hypot(dx, dy);
-      b.moving = d > 6;
       b.target = null;
-      if (b.moving) { const sp = Math.min(d / dt, (b.down ? 140 : 190) * swim(b.x, b.y)); b.a = Math.atan2(dy, dx); b.x += dx / d * sp * dt; b.y += dy / d * sp * dt; b.walk += dt * 11; cliffPush(b, 12); }
+      kitWalk(b, hx, hy, b.down ? 140 : 190, dt);
       continue;
     }
     if (b.job === 'warrior') { warriorAI(b, dt); continue; }
@@ -1304,9 +1386,8 @@ function update(dt) {
     // full pouch: waddle to the nearest dam on its own and stash it (deposit happens in kitDeposit)
     if (b.carry >= kcap - 0.001 || (b.hauling && b.carry > 0)) {
       if (!b.hauling) { b.hauling = true; b.target = null; floatText(b.x, b.y - 34, '🧺 full! hauling home', '#ffe0b0', 12); }
-      const hd = nearestDam(b.x, b.y), dx = hd.x - b.x, dy = hd.y - b.y, d = Math.hypot(dx, dy);
-      const sp = Math.min(d / dt, 150 * Math.pow(1.05, state.lv.speed) * heavy * swim(b.x, b.y));
-      b.a = Math.atan2(dy, dx); b.x += dx / d * sp * dt; b.y += dy / d * sp * dt; b.moving = true; b.walk += dt * sp * 0.08; cliffPush(b, 12);
+      const hd = nearestDam(b.x, b.y);
+      kitWalk(b, hd.x, hd.y, 150 * Math.pow(1.05, state.lv.speed) * heavy, dt, 0);
       continue;
     }
     b.hauling = false;
@@ -1314,7 +1395,8 @@ function update(dt) {
     if (fromP > 2400) { b.x = player.x + (Math.random() - .5) * 200; b.y = player.y + (Math.random() - .5) * 200; b.target = null; }
     if (b.target && state.felled.has(b.target.key)) b.target = null;
     if (!b.target) {
-      const opts = nearbyTrees(player.x, player.y, 320).filter(t => !buddies.some(o => o !== b && o.job === 'worker' && o.target && o.target.key === t.key));
+      if (b.skip && b.skip.size > 40) b.skip.clear();
+      const opts = nearbyTrees(player.x, player.y, 320).filter(t => !(b.skip && b.skip.has(t.key)) && !buddies.some(o => o !== b && o.job === 'worker' && o.target && o.target.key === t.key));
       if (opts.length) {
         opts.sort((p, q) => Math.hypot(p.x - b.x, p.y - b.y) - Math.hypot(q.x - b.x, q.y - b.y));
         b.target = opts[Math.floor(Math.random() * Math.min(3, opts.length))];
@@ -1322,24 +1404,21 @@ function update(dt) {
     }
     b.moving = false;
     if (b.target) {
-      const dx = b.target.x - b.x, dy = b.target.y - b.y, d = Math.hypot(dx, dy);
-      b.a = Math.atan2(dy, dx);
+      const d = Math.hypot(b.target.x - b.x, b.target.y - b.y);
       const want = TYPES[b.target.t].r * 0.4 + 18;
+      if (d <= want) b.a = Math.atan2(b.target.y - b.y, b.target.x - b.x);
       if (d > want) {
         const sp = 150 * Math.pow(1.05, state.lv.speed) * (fromP > 350 ? 1.8 : 1) * heavy;
-        const gsp = sp * swim(b.x, b.y);
-        b.x += dx / d * gsp * dt; b.y += dy / d * gsp * dt; b.moving = true; b.walk += dt * gsp * 0.08; cliffPush(b, 12);
-        // stuck behind a cliff? give up on that tree
+        if (!kitWalk(b, b.target.x, b.target.y, sp, dt, want)) { (b.skip || (b.skip = new Set())).add(b.target.key); b.target = null; } // walled in by cliffs
+        // still stuck (path too long, squeezed by other kits)? give up on that tree
         b.stuck = (b.stuck || 0) + dt;
-        if (b.stuck > 1.2) { if (Math.hypot(b.x - (b.sx || 0), b.y - (b.sy || 0)) < 25) b.target = null; b.stuck = 0; b.sx = b.x; b.sy = b.y; }
+        if (b.stuck > 2.5) { if (b.target && Math.hypot(b.x - (b.sx || 0), b.y - (b.sy || 0)) < 25) { (b.skip || (b.skip = new Set())).add(b.target.key); b.target = null; } b.stuck = 0; b.sx = b.x; b.sy = b.y; }
       } else {
         b.chompT -= dt;
         if (b.chompT <= 0) { b.chompT = 0.45; b.chomp = 1; damage(b.target, kitDmg(state.lv.kteeth), b.x, b); }
       }
     } else if (fromP > 90) {
-      const dx = player.x - b.x, dy = player.y - b.y;
-      const gsp = 160 * (fromP > 350 ? 1.8 : 1) * heavy * swim(b.x, b.y);
-      b.a = Math.atan2(dy, dx); b.x += dx / fromP * gsp * dt; b.y += dy / fromP * gsp * dt; b.moving = true; b.walk += dt * 13; cliffPush(b, 12);
+      kitWalk(b, player.x, player.y, 160 * (fromP > 350 ? 1.8 : 1) * heavy, dt, 90);
     }
   }
 
@@ -2088,5 +2167,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
+window.__beaver = { findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
 })();

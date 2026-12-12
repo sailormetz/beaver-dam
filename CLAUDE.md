@@ -35,12 +35,12 @@ Run `git commit` then `git push` to `main`. Pages updates in about a minute.
 
 ## Saving (do not break players' saves)
 
-- **Cookie `db_save`**: URI-encoded JSON of `wood, carry, total, felledCount, lv{teeth,carry,jaw,speed,spear,kteeth,kcarry,timber,dam}, hp, cycle, buddyMode, fam{idle,worker,warrior}, mates, mate{st,x,y,t}, px, py`. Keep it small, because cookies ride along on every request.
+- **Cookie `db_save`**: URI-encoded JSON of `wood, carry, total, felledCount, lv{teeth,carry,jaw,speed,spear,kteeth,kcarry,timber,dam}, hp, cycle, buddyMode, fam{idle,worker,warrior}, mates, mate{st,x,y,t}, px, py, kv`. `kv` is a save-format version (currently 1). Keep it small, because cookies ride along on every request.
 - **localStorage `db_forest`**: the felled-tree map, one 256-bit bitmap per 16×16-cell chunk, base64-encoded (`encodeFelled`/`decodeFelled`). Felled trees never grow back.
 - **localStorage `db_build`**: `{c: ['cx,cy', ...] canal cells, d: [[cx,cy,lv,pdx,pdy], ...] built dams}`. It's written only when `buildDirty` is set.
 - **Cookie `db_build_open`**: whether the build menu is open.
 - **When to save**: every 4s, plus `beforeunload`, `pagehide` and `visibilitychange`.
-- **Migrations live in `load()`**: old `lv.buddy` becomes workers, the legacy `db_felled` cookie and the `dambeaver` localStorage key are read, old `db_build` dams without a level load as Lv1, and saves without `lv.kteeth` start it at `lv.teeth` (workers used to chomp with the player's teeth). Always add a migration when renaming or removing saved fields.
+- **Migrations live in `load()`**: old `lv.buddy` becomes workers, the legacy `db_felled` cookie and the `dambeaver` localStorage key are read, old `db_build` dams without a level load as Lv1, and saves without `kv` reset `lv.kteeth` to 0 (one release copied it from `lv.teeth`). Always add a migration when renaming or removing saved fields.
 
 ## World model
 
@@ -48,6 +48,7 @@ Run `git commit` then `git push` to `main`. Pages updates in about a minute.
 - **River:** runs north–south, centred on `riverXf(cy)`. `isWater(cx, cy)` is true for the river (±1 cell), canals, and any dam's pond (`inPond`).
 - **Trees:** `treeAt(cx, cy)` returns a tree for about 62% of cells (`hash > 0.62` cells stay empty). The six `TYPES` (Sapling → Ancient) unlock with distance from the dam, and there are none in water, on cliffs, in the spawn clearing or on felled cells.
 - **Cliffs:** `terrain`/`isCliff` (memoised) are impassable and get denser with distance. `cliffPush` handles collision.
+- **Kit pathfinding:** all kit movement goes through `kitWalk(b, tx, ty, speed, dt, stop)`. It walks straight while `clearLine` sees no cliff, otherwise follows an A* path over cells (`findPath`, 8-way, no corner cutting, `NAV_MAX` node budget), cached on `b.nav` and re-planned when the goal moves 1.5 cells or every 3s. If no path is found it falls back to walking straight; workers then skip that tree (`b.skip`).
 - **Biomes:** purely visual (`biome`, `pickBiome`, `groundCol`, `treeLook`): N snowy, E pines, S marsh/willows, W autumn. They blend in from about 18 to 90 cells out, and stats never change.
 - **Camera:** `ZOOM = 0.82`, with `VW()/VH()` giving the world-space viewport. Sprites are y-sorted each frame. Night is drawn as a separate darkness canvas, with light holes cut using `destination-out`.
 
