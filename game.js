@@ -88,7 +88,7 @@ const weightMult = () => 1 - maxSlow(state.lv.carry) * Math.pow(Math.min(1, stat
 const cost = (u, l) => Math.ceil(u.base * Math.pow(u.g, l));
 
 const state = {
-  wood: 0, carry: 0, total: 0, felledCount: 0, hp: 100, cycle: 0,
+  wood: 0, carry: 0, total: 0, felledCount: 0, hp: 100, cycle: 0, buddyMode: 'work',
   lv: { teeth: 0, carry: 0, jaw: 0, speed: 0, buddy: 0, timber: 0, dam: 0 },
   felled: new Set(),
   px: (START_CX + 0.5) * CELL, py: 0.5 * CELL,
@@ -158,6 +158,7 @@ function load() {
     }
     if (!s) return;
     Object.assign(state.lv, s.lv || {});
+    state.buddyMode = s.buddyMode === 'sleep' ? 'sleep' : 'work';
     state.cycle = typeof s.cycle === 'number' ? s.cycle % CYCLE : 0;
     state.hp = typeof s.hp === 'number' && s.hp > 0 ? s.hp : 100; state.wood = s.wood || 0; state.carry = s.carry || 0; state.total = s.total || 0; state.felledCount = s.felledCount || 0;
     state.felled = new Set(felled);
@@ -168,7 +169,7 @@ function save() {
   const r = n => Math.round(n * 100) / 100;
   setCookie('db_save', encodeURIComponent(JSON.stringify({
     wood: r(state.wood), carry: r(state.carry), total: r(state.total), felledCount: state.felledCount,
-    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), px: Math.round(state.px), py: Math.round(state.py),
+    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, px: Math.round(state.px), py: Math.round(state.py),
   })));
   // newest stumps first, until the cookie budget is used up
   const keys = [...state.felled];
@@ -211,13 +212,17 @@ const IS_TOUCH = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in wi
 document.body.classList.toggle('touch', IS_TOUCH);
 const JOY_R = 60;
 let pointer = null; // { id, x, y, ox, oy }
+let mouseAt = null;
 cv.addEventListener('pointerdown', e => {
+  const ic = iconAt(e.clientX, e.clientY);
+  if (ic) { setBuddyMode(ic.mode); e.preventDefault(); return; }
   if (pointer) return;
   pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: e.clientX, oy: e.clientY, touch: e.pointerType !== 'mouse' || IS_TOUCH };
   try { cv.setPointerCapture(e.pointerId); } catch (err) {}
   e.preventDefault();
 });
 cv.addEventListener('pointermove', e => {
+  if (e.pointerType === 'mouse') { mouseAt = { x: e.clientX, y: e.clientY }; cv.style.cursor = iconAt(e.clientX, e.clientY) ? 'pointer' : ''; }
   if (!pointer || e.pointerId !== pointer.id) return;
   pointer.x = e.clientX; pointer.y = e.clientY;
   if (pointer.touch) {
@@ -292,6 +297,7 @@ function refreshUI() {
   const distM = Math.round(Math.hypot(player.x, player.y) / CELL * 3);
   document.getElementById('stats').innerHTML =
     `${fmt(state.felledCount)} trees felled · chomping ${fmt(woodRate)}/s<br>` +
+    (buddies.length ? `Buddies: ${state.buddyMode === 'sleep' ? '💤 sleeping' : '🪓 working'} · ` : '') +
     `Dam lvl ${state.lv.dam} (×${damMult(state.lv.dam).toFixed(2)} wood) · ${fmt(distM)}m from dam`;
 }
 function fmt(n) {
@@ -590,12 +596,15 @@ function update(dt) {
   for (const b of buddies) {
     b.chomp = Math.max(0, b.chomp - dt * 5);
     if (inSafeZone(b.x, b.y)) b.hp = Math.min(BUDDY_HP, b.hp + 25 * dt);
-    if (b.down) {
-      // limp back to the dam and hide there until morning
-      const dx = DAM_X - b.x, dy = DAM_Y + 30 - b.y, d = Math.hypot(dx, dy);
-      b.moving = d > 40;
-      if (b.moving) { b.a = Math.atan2(dy, dx); b.x += dx / d * 140 * dt; b.y += dy / d * 140 * dt; b.walk += dt * 11; }
-      if (!isNight() && b.hp >= BUDDY_HP) { b.down = false; b.target = null; }
+    if (b.down && !isNight() && b.hp >= BUDDY_HP) { b.down = false; b.target = null; }
+    if (b.down || state.buddyMode === 'sleep') {
+      // go home to the dam: knocked-out buddies rest until morning, sleeping buddies until told to work
+      const idx = buddies.indexOf(b), ang = idx * 2.4 + 0.6, rr = 26 + (idx % 3) * 16;
+      const hx = DAM_X + Math.cos(ang) * rr * 1.4, hy = DAM_Y + 8 + Math.sin(ang) * rr * 0.6;
+      const dx = hx - b.x, dy = hy - b.y, d = Math.hypot(dx, dy);
+      b.moving = d > 6;
+      b.target = null;
+      if (b.moving) { const sp = Math.min(d / dt, b.down ? 140 : 190); b.a = Math.atan2(dy, dx); b.x += dx / d * sp * dt; b.y += dy / d * sp * dt; b.walk += dt * 11; }
       continue;
     }
     const fromP = Math.hypot(b.x - player.x, b.y - player.y);
@@ -929,9 +938,9 @@ function draw() {
   } });
   for (const b of buddies) sprites.push({ y: b.y, f: () => {
     drawBeaver(b, 0.8, b.down ? '#7d6a5a' : '#9c6a3a');
-    if (b.down) {
+    if (b.down || (state.buddyMode === 'sleep' && !b.moving)) {
       ctx.font = '900 13px Trebuchet MS, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#c9d6ff';
-      ctx.fillText(inSafeZone(b.x, b.y) ? 'z z z' : '🩹', b.x, b.y - 24 - Math.sin(now * 3) * 3);
+      ctx.fillText(b.down && !inSafeZone(b.x, b.y) ? '🩹' : 'z z z', b.x, b.y - 24 - Math.sin(now * 3 + buddies.indexOf(b)) * 3);
     } else if (b.hp < BUDDY_HP) {
       ctx.fillStyle = '#0008'; ctx.fillRect(b.x - 12, b.y - 30, 24, 4);
       ctx.fillStyle = '#ff6b8a'; ctx.fillRect(b.x - 12, b.y - 30, 24 * b.hp / BUDDY_HP, 4);
@@ -961,6 +970,7 @@ function draw() {
   }
   ctx.globalAlpha = 1;
 
+  drawBuddyIcons();
   drawNight(camX, camY);
 
   // hurt vignette
@@ -988,6 +998,47 @@ function draw() {
     ctx.lineWidth = 3; ctx.strokeStyle = '#1b3b52'; const lbl = `DAM ${fmt(dd / CELL * 3)}m`;
     ctx.strokeText(lbl, ax, ay + 30);
     ctx.fillStyle = isFull() ? '#ff8a6b' : '#7fd3ff'; ctx.fillText(lbl, ax, ay + 30);
+  }
+}
+
+// ---------- buddy command buttons at the dam ----------
+const ICON_R = 20;
+function buddyIcons() {
+  return [
+    { mode: 'sleep', x: DAM_X - 30, y: DAM_Y + 66, ic: '💤', lbl: 'SLEEP' },
+    { mode: 'work',  x: DAM_X + 30, y: DAM_Y + 66, ic: '🪓', lbl: 'WORK' },
+  ];
+}
+function setBuddyMode(mode) {
+  if (state.buddyMode === mode) return;
+  state.buddyMode = mode;
+  for (const b of buddies) b.target = null;
+  floatText(DAM_X, DAM_Y + 20, mode === 'sleep' ? 'Buddies: nap time 💤' : 'Buddies: back to work! 🪓', mode === 'sleep' ? '#c9d6ff' : '#fff3a0', 16);
+  save();
+}
+function iconAt(sx, sy) {
+  if (!buddies.length) return null;
+  const wx = sx + player.x - W / 2, wy = sy + player.y - H / 2;
+  return buddyIcons().find(ic => Math.hypot(wx - ic.x, wy - ic.y) < ICON_R + 6) || null;
+}
+function drawBuddyIcons() {
+  if (!buddies.length) return;
+  const hover = pointer ? null : mouseAt && iconAt(mouseAt.x, mouseAt.y);
+  for (const ic of buddyIcons()) {
+    const on = state.buddyMode === ic.mode;
+    const r = ICON_R * (hover === ic ? 1.1 : 1);
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath(); ctx.arc(ic.x, ic.y + 3, r, 0, 7); ctx.fill();
+    ctx.fillStyle = on ? (ic.mode === 'sleep' ? '#4a5bb0' : '#d98a2b') : '#8a5a2e';
+    ctx.strokeStyle = on ? '#fff3dc' : '#3b2412'; ctx.lineWidth = on ? 3 : 2;
+    ctx.beginPath(); ctx.arc(ic.x, ic.y, r, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.font = `${Math.round(r * 0.95)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.globalAlpha = on ? 1 : 0.7;
+    ctx.fillText(ic.ic, ic.x, ic.y + 1);
+    ctx.globalAlpha = 1; ctx.textBaseline = 'alphabetic';
+    ctx.font = '900 11px Trebuchet MS, sans-serif';
+    ctx.lineWidth = 3; ctx.strokeStyle = '#3b2412';
+    ctx.strokeText(ic.lbl, ic.x, ic.y + r + 13); ctx.fillStyle = on ? '#fff3a0' : '#e8d4b0'; ctx.fillText(ic.lbl, ic.x, ic.y + r + 13);
   }
 }
 
@@ -1086,5 +1137,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone };
+window.__beaver = { setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone };
 })();
