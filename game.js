@@ -339,7 +339,11 @@ const damMult = l => 1 + l * 0.2;
 // Family: a bigger dam means a bigger pond, more fish, room for more kits (like AoE houses).
 // every dam level, at any dam, adds fish for 6 more kits
 const popCap = () => 2 + totalLv() * 6;
-const spearDmg = l => Math.round(18 * Math.pow(1.25, l));
+// Linear on purpose: enemies don't scale, so exponential spears made warriors shred everything.
+// lv0 10 · lv5 25 · lv10 40 · lv25 85 (upgrade cost still grows ×1.9 a level)
+const spearDmg = l => 10 + 3 * l;
+// However many warriors crowd one foe, it takes at most one jab every FOE_GUARD seconds (~3 a second).
+const FOE_GUARD = 0.3;
 const carryCap = l => Math.round(15 * Math.pow(1.38, l));
 // Truckers: 4 kits drive one truck that follows you; every truck with you adds +200% of your pouch
 const TRUCK_KITS = 4, TRUCK_BOOST = 2, TRUCK_HP = 240;
@@ -380,7 +384,7 @@ const MAX_HP = 100, WASP_DMG = 5, WASP_LIFE = 10, NEST_CHANCE = 0.025;
 const DAY_LEN = 60, NIGHT_LEN = 60, CYCLE = DAY_LEN + NIGHT_LEN;
 const WOLF_DMG = 15, WOLF_BITE_CD = 1.3, WOLF_SPEED = 150, WOLF_LUNGE = 235, PACK = 3, BUDDY_HP = 45;
 const WOUNDED = 0.5; // a kit at or below half HP limps home to heal; at 0 it dies for good
-const WOLF_HP = 120, WARRIOR_HP = 80, JAB_CD = 0.8, GESTATION = 120; // one full day + night
+const WOLF_HP = 120, WARRIOR_HP = 80, JAB_CD = 1.0, GESTATION = 120; // one full day + night
 const famSize = () => state.fam.idle + state.fam.worker + state.fam.warrior + state.fam.trucker;
 const wolves = [];
 // Eagles: always out, day and night. Each one owns a territory and circles over it; get too close
@@ -1123,7 +1127,7 @@ function hitEagle(e, amt, from) {
 function hitWolf(w, amt, from) {
   w.hp -= amt; w.hurt = 0.18;
   const dx = w.x - from.x, dy = w.y - from.y, d = Math.hypot(dx, dy) || 1;
-  w.vx += dx / d * 260; w.vy += dy / d * 260; w.lungeT = 0;
+  w.vx += dx / d * 120; w.vy += dy / d * 120; w.lungeT = 0;
   floatText(w.x, w.y - 30, '-' + fmt(amt), '#ffd0a0', 14);
   for (let i = 0; i < 3; i++) chip(w.x, w.y - 8, '#7a7e88');
   if (w.hp > 0) return;
@@ -1347,8 +1351,10 @@ function warriorAI(b, dt) {
   kitWalk(b, tx, ty, spd * (fromP > 350 ? 1.6 : 1), dt, reach);
   if (foe && !b.moving) b.a = Math.atan2(ty - b.y, tx - b.x);
   const fd = foe ? Math.hypot(foe.x - b.x, foe.y - b.y) : Infinity;
-  if (foe && b.jabCd <= 0 && fd < (kind === 'wasp' ? 32 : 46) && (kind !== 'eagle' || foe.alt < 0.5)) { // eagles: only when they swoop low
+  if (foe && b.jabCd <= 0 && fd < (kind === 'wasp' ? 32 : 46) && (kind !== 'eagle' || foe.alt < 0.5) // eagles: only when they swoop low
+      && (kind === 'wasp' || !(foe.guardT > now))) { // no gang-jabbing: one jab per FOE_GUARD per foe
     b.jabCd = JAB_CD; b.jab = 1;
+    if (kind !== 'wasp') foe.guardT = now + FOE_GUARD;
     if (kind === 'eagle') hitEagle(foe, spearDmg(state.lv.spear), b);
     else if (kind === 'wasp') { wasps.splice(wasps.indexOf(foe), 1); floatText(foe.x, foe.y - 10, 'splat!', '#ffe14d', 13); }
     else if (kind === 'hunter') hitHunter(foe, spearDmg(state.lv.spear), b);
