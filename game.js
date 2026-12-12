@@ -66,7 +66,7 @@ function treeAt(cx, cy) {
 // ---------- state ----------
 const UPS = [
   { id: 'teeth',  ic: '🦷', nm: 'Sharper Teeth', ds: l => `Chomp dmg ${dmgStr(dmg(l))} → ${dmgStr(dmg(l + 1))}`, base: 10, g: 1.7, max: 40 },
-  { id: 'carry',  ic: '🎒', nm: 'Thicc Tail',    ds: l => `Carry ${fmt(carryCap(l))} → ${fmt(carryCap(l + 1))} wood`, base: 20, g: 1.75, max: 40 },
+  { id: 'carry',  ic: '🎒', nm: 'Thicc Tail',    ds: l => `Carry ${fmt(carryCap(l))} → ${fmt(carryCap(l + 1))} · max load slow ${Math.round(maxSlow(l) * 100)}%`, base: 20, g: 1.75, max: 40 },
   { id: 'jaw',    ic: '😮', nm: 'Bigger Jaw',    ds: l => `Chomp ${1 + l} → ${2 + l} trees at once`,   base: 30, g: 2.1, max: 10 },
   { id: 'speed',  ic: '💨', nm: 'Zoomies',       ds: l => `Waddle speed +12%`,                          base: 15, g: 1.6, max: 15 },
   { id: 'buddy',  ic: '🦫', nm: 'Beaver Buddy',  ds: l => `${l} → ${l + 1} helper beavers`,             base: 120, g: 2.3, max: 12 },
@@ -79,6 +79,12 @@ const damMult = l => 1 + l * 0.3;
 const carryCap = l => Math.round(15 * Math.pow(1.5, l));
 const cap = () => carryCap(state.lv.carry);
 const isFull = () => state.carry >= cap() - 0.001;
+// Weight slowdown: based on how full the pouch is (carry / capacity), not raw wood, so it stays
+// relevant at every stage. Curved (^1.6) so a light load barely matters and a full load really drags:
+// 25% full ≈ -5%, 50% ≈ -15%, 75% ≈ -28%, full = -45% at Thicc Tail 0.
+// Each Thicc Tail level shaves 1% off the max penalty, down to -30%.
+const maxSlow = l => Math.max(0.30, 0.45 - l * 0.01);
+const weightMult = () => 1 - maxSlow(state.lv.carry) * Math.pow(Math.min(1, state.carry / cap()), 1.6);
 const cost = (u, l) => Math.ceil(u.base * Math.pow(u.g, l));
 
 const state = {
@@ -256,7 +262,8 @@ function refreshUI() {
   document.getElementById('hpFill').style.width = (hpF * 100) + '%';
   document.getElementById('hpFill').style.background = hpF > 0.5 ? '#ff6b8a' : hpF > 0.25 ? '#ff8a3d' : '#ff3d3d';
   const c = cap(), f = Math.min(1, state.carry / c);
-  document.getElementById('carryTxt').textContent = `🎒 ${fmt(state.carry)} / ${fmt(c)}${f >= 1 ? '  FULL — go to the dam!' : ''}`;
+  const slowPct = Math.round((1 - weightMult()) * 100);
+  document.getElementById('carryTxt').textContent = `🎒 ${fmt(state.carry)} / ${fmt(c)}${slowPct > 0 ? `  🐢 -${slowPct}%` : ''}${f >= 1 ? '  FULL — go to the dam!' : ''}`;
   document.getElementById('carryFill').style.width = (f * 100) + '%';
   document.getElementById('carryFill').style.background = f >= 1 ? '#ff6b3d' : f > 0.75 ? '#ffd23f' : '#9be35a';
   const distM = Math.round(Math.hypot(player.x, player.y) / CELL * 3);
@@ -397,7 +404,7 @@ function update(dt) {
   if (ml > 0) {
     mx /= ml; my /= ml;
     const inWater = isWater(Math.floor(player.x / CELL), Math.floor(player.y / CELL));
-    const sp = 170 * Math.pow(1.12, state.lv.speed) * (inWater ? 0.75 : 1);
+    const sp = 170 * Math.pow(1.12, state.lv.speed) * (inWater ? 0.75 : 1) * weightMult();
     moveCollide(player, player.x + mx * sp * dt, player.y + my * sp * dt, 16);
     player.a = Math.atan2(my, mx);
     player.walk += dt * sp * 0.08;
