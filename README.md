@@ -4,12 +4,15 @@ A stupid, mindless 2D web game: you are a beaver chomping an infinite forest, ha
 
 Play: https://sailormetz.github.io/beaver-dam/
 
-- Desktop: WASD / arrows, 1-7 to buy upgrades, U to toggle the panel
+- Desktop: WASD / arrows, 1-7 to buy upgrades, Q / E to make a kit a worker / warrior, U to toggle the panel
 - Phone: hold & drag anywhere to steer
 - The fuller your pouch, the slower you waddle (up to -45% when full; Thicc Tail lowers that to a -30% floor).
 - Watch out for wasp nests (~2% of trees). Chomp one and a swarm chases you for 10s. You have 100 HP; each sting is 5. Heal at the dam. Faint and you just wake up at the dam with everything you had.
-- Day and night alternate every minute. At night a pack of 3 wolves hunts you and your buddies (15 dmg per bite). The dam's ring is always a safe zone: no wolves, no wasps, no damage. Knocked-out buddies limp home and rest until morning.
-- Click the 💤 SLEEP / 🪓 WORK buttons under the dam to park your helper beavers safely at home or send them back to chomping.
+- **Grow your family.** A female beaver waits somewhere in the wild (follow the pink ♀ arrow). Reach her and she follows you home; once she's at the dam she nests for a day (2 min) and has 2 kits, then wanders off and a new female appears, a bit farther out each time.
+- Kits need fish: the dam feeds 2 kits, and every Grow the Dam level adds room for 6 more (like houses in Age of Empires). If the dam is full, the female waits until you grow it.
+- Give kits jobs in the Family panel: 🪓 workers chomp trees near you, 🗡️ warriors carry wooden spears, escort you, swat wasps and fight wolves (Sharper Spears upgrades their jab). Unassigned kits rest at the dam.
+- Day and night alternate every minute. At night a pack of wolves (3, plus one per 6 family members) hunts you and your family (15 dmg per bite). The dam's ring is always a safe zone: no wolves, no wasps, no damage. Knocked-out kits limp home and rest until morning.
+- Click the 💤 SLEEP / 🪓 WORK buttons under the dam to park the whole family safely at home or send them back out.
 - The farther from the dam, the more cliffs you'll find (impassable, go around).
 - The world slowly changes look as you travel: snowy north, pine forest east, marshy south, colorful autumn woods west.
 - Progress saves in browser cookies; the map of felled trees is stored in localStorage (packed bitmaps) so the forest never grows back. Add `?reset` to the URL to start over.

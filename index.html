@@ -41,6 +41,16 @@
   body.touch #help .mob { display: inline; }
   body.touch #help .desk { display: none; }
   body.touch #help { display: block; bottom: auto; top: 50%; transform: translate(-50%, 80px); white-space: nowrap; max-width: 92vw; white-space: normal; text-align: center; }
+  .fam { background: #3b2412aa; border: 2px solid #3b2412; border-radius: 10px; padding: 6px 8px; margin-bottom: 8px; font-size: 13px; }
+  .famHead { display: flex; justify-content: space-between; font-weight: 900; color: #ffd98a; margin-bottom: 4px; }
+  .famRow { display: grid; grid-template-columns: 1fr 24px 26px 24px; align-items: center; gap: 4px; margin: 3px 0; }
+  .famRow:first-of-type { grid-template-columns: 1fr 26px; }
+  .famRow i { font-style: normal; font-size: 10px; opacity: .6; }
+  .famRow b { text-align: center; }
+  body.touch .famRow i { display: none; }
+  .famRow button { height: 22px; padding: 0; border: 2px solid #3b2412; border-radius: 6px; background: #8a5a2e; color: #fff3dc; font: inherit; font-weight: 900; cursor: pointer; }
+  .famRow button:disabled { opacity: .4; cursor: default; }
+  .famNote { font-size: 11px; color: #ffcfe6; margin-top: 4px; line-height: 1.3; }
   #toggle { position: absolute; top: 8px; right: 10px; background: none; border: 0; color: #ffd98a; font-size: 16px; cursor: pointer; line-height: 1; }
   #panel.hidden #ups { display: none; }
   #panel.hidden h2 { margin-bottom: 0; }
@@ -56,17 +66,17 @@
 <div id="hud">
   <div id="top">
     <svg id="ring" viewBox="0 0 46 46"><circle class="bg" cx="23" cy="23" r="19"/><circle class="arc" id="ringArc" cx="23" cy="23" r="19"/><text id="ringIc" x="23" y="24">☀️</text></svg>
-    <div><div id="wood">🪵 0</div><div id="trees">🌲 0</div></div>
+    <div><div id="wood">🪵 0</div><div id="trees"><span id="treeN">🌲 0</span> · <span id="famHud">🦫 0/2</span></div></div>
   </div>
   <div class="bar" id="hp" title="Health"><span>❤️</span><div class="track"><div class="fill" id="hpFill"></div></div></div>
   <div class="bar" id="carry" title="Carrying"><span>🎒</span><div class="track"><div class="fill" id="carryFill"></div></div></div>
 </div>
 <div id="panel">
   <button id="toggle" title="Collapse / expand">▾</button>
-  <h2>Beaver Upgrades</h2>
+  <h2>Family &amp; Upgrades</h2>
   <div id="ups"></div>
 </div>
-<div id="help"><span class="desk">WASD / arrows to waddle · walk into trees to chomp · haul wood back to the dam · 🐝 avoid wasp nests · 🐺 hide at the dam at night · 1–7 to buy · U to toggle upgrades</span><span class="mob">Hold &amp; drag anywhere to steer · walk into trees to chomp · haul wood to the dam · avoid wasps · hide at the dam at night</span></div>
-<script src="game.js?v=1797097820"></script>
+<div id="help"><span class="desk">WASD / arrows to waddle · walk into trees to chomp · haul wood back to the dam · 🐝 avoid wasp nests · 🐺 hide at the dam at night · 💕 find a female (pink arrow) to grow your family · Q/E: worker/warrior · 1–7 to buy · U to toggle panel</span><span class="mob">Hold &amp; drag anywhere to steer · walk into trees to chomp · haul wood to the dam · avoid wasps · hide at the dam at night · 💕 follow the pink arrow to a mate</span></div>
+<script src="game.js?v=1797103583"></script>
 </body>
 </html>
