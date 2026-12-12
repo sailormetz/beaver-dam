@@ -187,8 +187,10 @@ function updateHarvester(t, harvs, sp, fromP, dt) {
   const k = harvs.indexOf(t), n = harvs.length, side = (k - (n - 1) / 2) * 84;
   let tx = player.x + Math.cos(player.a) * 115 - Math.sin(player.a) * side;
   let ty = player.y + Math.sin(player.a) * 115 + Math.cos(player.a) * side;
+  // its wood goes in your pouch, so with the pouch full it just rides along, cutter off
+  t.full = isFull();
   // you've stopped: go clear the nearest standing trees around you instead of idling
-  if (playerIdle > 0.8) {
+  if (playerIdle > 0.8 && !t.full) {
     if (t.goal && state.felled.has(t.goal.key)) t.goal = null;
     if (!t.goal) {
       const taken = new Set(harvs.filter(o => o !== t && o.goal).map(o => o.goal.key));
@@ -203,7 +205,7 @@ function updateHarvester(t, harvs, sp, fromP, dt) {
   if (!t.moving && t.goal) t.a = Math.atan2(t.goal.y - t.y, t.goal.x - t.x);
   // the cutter at the front chops up to HARV_TREES trees in reach
   t.chompT = (t.chompT || 0) - dt;
-  if (t.chompT <= 0) {
+  if (t.chompT <= 0 && !t.full) {
     const fx = t.x + Math.cos(t.a) * 38, fy = t.y + Math.sin(t.a) * 38;
     const near = nearbyTrees(fx, fy, HARV_REACH).slice(0, HARV_TREES);
     if (near.length) {
@@ -2356,7 +2358,7 @@ function drawHarvester(t) {
   // cutter arm and drum
   ctx.fillStyle = '#6d6d6d'; ctx.fillRect(32, -6, 14, 12);
   ctx.fillStyle = '#4a4a4a'; ctx.beginPath(); ctx.roundRect(44, -30, 13, 60, 5); ctx.fill();
-  const spin = now * (t.chomp > 0 || t.moving ? 28 : 4);
+  const spin = now * (t.chomp > 0 || (t.moving && !t.full) ? 28 : 4);
   ctx.fillStyle = '#d8d8d8';
   for (let i = 0; i < 9; i++) { const y = -27 + ((i * 6.6 + spin * 2) % 59); ctx.beginPath(); ctx.moveTo(56, y); ctx.lineTo(62, y + 2.5); ctx.lineTo(56, y + 5); ctx.fill(); }
   // eight beavers: two drivers in the cab, six riding on the deck
@@ -2378,6 +2380,10 @@ function drawHarvester(t) {
     parts.push({ x: fx, y: fy, vx: (Math.random() - .5) * 140, vy: -60 - Math.random() * 80, life: 0.5, t: 0, c: Math.random() < 0.5 ? '#d9a066' : '#e1b77e', s: 2 + Math.random() * 2.5 });
   }
   if (t.down && Math.random() < 0.35) parts.push({ x: t.x + (Math.random() - .5) * 24, y: t.y - 18, vx: (Math.random() - .5) * 20, vy: -40, life: 1, t: 0, c: '#777', s: 5 + Math.random() * 3 });
+  if (t.full && !t.down) { // pouch full: cutter idle until you stash the wood
+    ctx.font = '900 13px Trebuchet MS, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#3b2412'; ctx.fillStyle = '#ff8a6b';
+    ctx.strokeText('FULL → DAM', t.x, t.y - 70); ctx.fillText('FULL → DAM', t.x, t.y - 70);
+  }
   if (t.hp < HARV_HP) {
     ctx.fillStyle = '#0008'; ctx.fillRect(t.x - 28, t.y - 50, 56, 5);
     ctx.fillStyle = t.down ? '#ff8a3d' : '#ff6b8a'; ctx.fillRect(t.x - 28, t.y - 50, 56 * t.hp / HARV_HP, 5);
