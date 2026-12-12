@@ -43,7 +43,8 @@ const pondR = (lv = state.lv.dam) => lv * 0.9;
 // Player-built water: canal cells dug off the river, and new dams placed on those canals.
 const canals = new Set();          // 'cx,cy'
 const outposts = [];               // built dams: { cx, cy, x, y, lv, pd: [dx, dy] pond direction }
-const CANAL_COST = 100, DAM_MIN_GAP = 12 * CELL;
+const blasted = new Set();         // 'cx,cy' cliff cells the demolition crew blew up
+const CANAL_COST = 100, DAM_MIN_GAP = 12 * CELL, BLAST_COST = 800;
 const outpostCost = () => Math.round(2000 * Math.pow(1.8, outposts.length));
 const totalLv = () => state.lv.dam + outposts.reduce((n, o) => n + o.lv, 0);
 let buildDirty = false;
@@ -106,7 +107,7 @@ function terrain(cx, cy) {
     if (terrainMemo.size > 60000) terrainMemo.clear();
     t = rawTerrain(cx, cy); terrainMemo.set(key, t);
   }
-  if (t !== T_NONE && isWater(cx, cy)) return T_NONE;
+  if (t !== T_NONE && (isWater(cx, cy) || blasted.has(cx + ',' + cy))) return T_NONE;
   return t;
 }
 const isCliff = (cx, cy) => terrain(cx, cy) === T_CLIFF;
@@ -303,6 +304,7 @@ function treeLook(t) {
 }
 
 function treeAt(cx, cy) {
+  if (blasted.size && blasted.has(cx + ',' + cy)) return null; // rubble, not forest
   if (Math.abs(cx - START_CX) <= 1 && Math.abs(cy) <= 1) return null;
   if (isWater(cx, cy)) return null;
   if (isCliff(cx, cy)) return null;
@@ -510,6 +512,7 @@ function load() {
       const bd = JSON.parse(localStorage.getItem('db_build') || 'null');
       if (bd) {
         for (const k of bd.c || []) canals.add(k);
+        for (const k of bd.x || []) blasted.add(k);
         for (const [cx, cy, lv, px, py] of bd.d || []) outposts.push({ cx, cy, x: (cx + 0.5) * CELL, y: (cy + 0.5) * CELL, lv: lv || 1, pd: px === undefined ? pondDir(cx, cy) : [px, py] });
       }
     } catch (e) {}
@@ -540,7 +543,7 @@ function save() {
     fem: state.females.map(f => [['wild', 'follow', 'nest'].indexOf(f.st), Math.round(f.x), Math.round(f.y), Math.round(f.t || 0)]), px: Math.round(state.px), py: Math.round(state.py),
   })));
   if (buildDirty) {
-    try { localStorage.setItem('db_build', JSON.stringify({ c: [...canals], d: outposts.map(o => [o.cx, o.cy, o.lv, o.pd[0], o.pd[1]]) })); buildDirty = false; } catch (e) {}
+    try { localStorage.setItem('db_build', JSON.stringify({ c: [...canals], x: [...blasted], d: outposts.map(o => [o.cx, o.cy, o.lv, o.pd[0], o.pd[1]]) })); buildDirty = false; } catch (e) {}
   }
   if (state.felled.size !== savedFelled) {
     try { localStorage.setItem('db_forest', encodeFelled()); savedFelled = state.felled.size; delCookie('db_felled'); } catch (e) {}
@@ -638,6 +641,7 @@ window.addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 'b') toggleBuild();
   if (e.key.toLowerCase() === 'c') setDigging(!digging);
   if (e.key.toLowerCase() === 'v') placeOutpost();
+  if (e.key.toLowerCase() === 'x') placeBlast();
   if (e.key.toLowerCase() === 'q') assign('worker', 1);
   if (e.key.toLowerCase() === 'e') assign('warrior', 1);
   if (e.key.toLowerCase() === 'r') assign('trucker', 1);
@@ -884,7 +888,86 @@ function placeOutpost() {
   shake = Math.max(shake, 6);
   refreshUI(); save();
 }
-const $bCanal = document.getElementById('bCanal'), $bDam = document.getElementById('bDam');
+// ---------- demolition ----------
+// A crew of 2 beavers with dynamite blows up one cliff block. It has to touch water (a canal you
+// branched up to it, the river or a pond): they swim the dynamite in, plant it, swim off, BOOM.
+const blasts = []; // pending: { cx, cy, x, y, wx, wy, t, crew }
+const FUSE_AT = 1.0, BOOM_AT = 3.5, BLAST_R = 100;
+function blastSpot() {
+  const pcx = Math.floor(player.x / CELL), pcy = Math.floor(player.y / CELL);
+  let best = null, bd = Infinity, dry = null, dd = Infinity;
+  for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+    const cx = pcx + dx, cy = pcy + dy;
+    if (!isCliff(cx, cy) || blasts.some(b => b.cx === cx && b.cy === cy)) continue;
+    // distance from you to the nearest point of the block
+    const L = cx * CELL, T = cy * CELL, nx = Math.max(L, Math.min(player.x, L + CELL)), ny = Math.max(T, Math.min(player.y, T + CELL));
+    const d = Math.hypot(player.x - nx, player.y - ny);
+    if (d > CELL * 1.5) continue;
+    const water = [[1, 0], [-1, 0], [0, 1], [0, -1]].find(([ox, oy]) => isWater(cx + ox, cy + oy));
+    if (water) { if (d < bd) { bd = d; best = { cx, cy, wcx: cx + water[0], wcy: cy + water[1] }; } }
+    else if (d < dd) { dd = d; dry = { cx, cy }; }
+  }
+  const spot = best || dry || { cx: pcx, cy: pcy };
+  spot.x = (spot.cx + 0.5) * CELL; spot.y = (spot.cy + 0.5) * CELL; spot.ok = false;
+  if (!best && !dry) spot.why = 'Stand right next to a cliff';
+  else if (!best) spot.why = 'The cliff needs water beside it: dig a canal up to it';
+  else if (state.wood < BLAST_COST) spot.why = `Need ${fmt(BLAST_COST)} 🪵 in stash`;
+  else { spot.ok = true; spot.why = 'Blows up the marked cliff block'; }
+  return spot;
+}
+function placeBlast() {
+  const sp = blastSpot();
+  if (!sp.ok) { floatText(player.x, player.y - 44, sp.why, '#ff8a6b', 14); return; }
+  state.wood -= BLAST_COST;
+  const wx = (sp.wcx + 0.5) * CELL, wy = (sp.wcy + 0.5) * CELL;
+  // the crew swims in from the water side and plants the dynamite on the face of the block
+  const fx = sp.x + (wx - sp.x) * 0.45, fy = sp.y + (wy - sp.y) * 0.45;
+  const crew = [-1, 1].map(k => ({ x: wx + (wy - sp.y) / CELL * k * 14, y: wy + (wx - sp.x) / CELL * k * 14, a: 0, walk: 0, moving: true, chomp: 0, hat: true, k }));
+  blasts.push({ cx: sp.cx, cy: sp.cy, x: sp.x, y: sp.y, wx, wy, fx, fy, t: 0, crew });
+  floatText(sp.x, sp.y - 50, '🧨 Demolition crew on the way!', '#ffb347', 18);
+  floatText(player.x, player.y - 70, `-${fmt(BLAST_COST)} 🪵 · stand back!`, '#ff8a6b', 14);
+  refreshUI(); save();
+}
+function updateBlasts(dt) {
+  for (let i = blasts.length - 1; i >= 0; i--) {
+    const b = blasts[i]; b.t += dt;
+    for (const c of b.crew) {
+      // in to the face, plant, then back out past the water cell and away
+      const out = b.t > FUSE_AT;
+      const awayX = b.wx + (b.wx - b.x) * 1.5 + c.k * 20, awayY = b.wy + (b.wy - b.y) * 1.5 + c.k * 20;
+      const tx = out ? awayX : b.fx + c.k * 10, ty = out ? awayY : b.fy + c.k * 10;
+      const dx = tx - c.x, dy = ty - c.y, d = Math.hypot(dx, dy);
+      c.moving = d > 3;
+      if (c.moving) { const sp = Math.min(d / dt, out ? 230 : 160); c.a = Math.atan2(dy, dx); c.x += dx / d * sp * dt; c.y += dy / d * sp * dt; c.walk += dt * 12; }
+      else c.a = Math.atan2(b.y - c.y, b.x - c.x);
+    }
+    if (b.t > FUSE_AT && Math.random() < 0.6) parts.push({ x: b.fx + (Math.random() - .5) * 4, y: b.fy - 18, vx: (Math.random() - .5) * 70, vy: -40 - Math.random() * 60, life: 0.35, t: 0, c: Math.random() < 0.5 ? '#ffe14d' : '#ff8a3d', s: 2.5 });
+    if (b.t >= BOOM_AT) { blasts.splice(i, 1); boom(b); }
+  }
+}
+function boom(b) {
+  blasted.add(b.cx + ',' + b.cy); buildDirty = true;
+  for (const k of buddies) k.nav = null; // re-plan routes: there's a new way through
+  for (const h of hunters) h.nav = null;
+  for (const t of trucks) t.nav = null;
+  for (let i = 0; i < 46; i++) {
+    const a = Math.random() * 7, v = 120 + Math.random() * 260;
+    parts.push({ x: b.x, y: b.y - 10, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 80, life: 0.7 + Math.random() * 0.7, t: 0, c: i % 4 === 0 ? '#ff8a3d' : i % 4 === 1 ? '#ffe14d' : i % 2 ? '#8d8d92' : '#6e6e74', s: 3 + Math.random() * 6 });
+  }
+  booms.push({ x: b.x, y: b.y, t0: now });
+  floatText(b.x, b.y - 60, '💥 KABOOM!', '#ffb347', 30);
+  if (Math.hypot(b.x - player.x, b.y - player.y) < 900) shake = Math.max(shake, 14);
+  // the blast hurts whatever is standing too close: enemies a lot, beavers a little
+  const near = (o, r = BLAST_R) => Math.hypot(o.x - b.x, o.y - b.y) < r;
+  for (const w of wolves.slice()) if (near(w)) hitWolf(w, 120, b);
+  for (const h of hunters.slice()) if (near(h)) hitHunter(h, 120, player);
+  for (const e of eagles.slice()) if (e.alt < 0.5 && near(e)) hitEagle(e, 120, b);
+  for (let i = wasps.length - 1; i >= 0; i--) if (near(wasps[i], BLAST_R * 1.5)) wasps.splice(i, 1);
+  for (const t of beaverTargets()) if (near(t)) hurtBeaver(t, 30);
+  refreshUI(); save();
+}
+const booms = []; // explosion flashes
+const $bCanal = document.getElementById('bCanal'), $bDam = document.getElementById('bDam'), $bBlast = document.getElementById('bBlast');
 function setBuild(open) {
   buildEl.classList.toggle('open', open);
   if (!open) digging = false; // closing the menu stops digging, so it never runs hidden
@@ -897,6 +980,7 @@ function toggleBuild() { setBuild(!buildEl.classList.contains('open')); }
 document.getElementById('buildBtn').onclick = toggleBuild;
 $bCanal.onclick = () => setDigging(!digging);
 $bDam.onclick = placeOutpost;
+$bBlast.onclick = placeBlast;
 setBuild(getCookie('db_build_open') === '1');
 function refreshBuild() {
   if (!buildEl.classList.contains('open')) return;
@@ -907,6 +991,8 @@ function refreshBuild() {
   $bCanal.querySelector('.ds').textContent = digging ? (c.ok ? 'Digging…' : c.why) : state.wood < CANAL_COST ? `Need ${CANAL_COST} 🪵 in stash` : 'Tap, then walk from the water';
   $bDam.classList.toggle('no', !d.ok); $bDam.querySelector('.ds').textContent = d.why;
   $bDam.querySelector('.cost').textContent = '🪵' + fmt(outpostCost());
+  const x = blastSpot();
+  $bBlast.classList.toggle('no', !x.ok); $bBlast.querySelector('.ds').textContent = x.why;
 }
 // placement preview while the build menu is open
 function drawBuildGhost() {
@@ -916,6 +1002,14 @@ function drawBuildGhost() {
     ctx.strokeStyle = c.ok ? 'rgba(127,211,255,0.9)' : 'rgba(255,138,107,0.9)'; ctx.fillStyle = c.ok ? 'rgba(127,211,255,0.22)' : 'rgba(255,138,107,0.15)';
     ctx.lineWidth = 3; ctx.setLineDash([6, 6]);
     ctx.beginPath(); ctx.roundRect(c.cx * CELL + 3, c.cy * CELL + 3, CELL - 6, CELL - 6, 10); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+  }
+  const x = blastSpot();
+  if (isCliff(x.cx, x.cy)) { // the block the crew would blow
+    const pulse = 0.6 + Math.sin(now * 6) * 0.25;
+    ctx.strokeStyle = x.ok ? `rgba(255,140,40,${pulse + 0.2})` : 'rgba(255,138,107,0.55)'; ctx.fillStyle = x.ok ? `rgba(255,120,30,${pulse * 0.3})` : 'rgba(255,138,107,0.12)';
+    ctx.lineWidth = 3; ctx.setLineDash([7, 6]);
+    ctx.beginPath(); ctx.roundRect(x.cx * CELL + 2, x.cy * CELL + 2, CELL - 4, CELL - 4, 8); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+    if (x.ok) { ctx.font = '22px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('🧨', x.x, x.y); ctx.textBaseline = 'alphabetic'; }
   }
   const d = outpostSpot();
   if (canals.has(d.cx + ',' + d.cy)) {
@@ -1764,6 +1858,7 @@ function update(dt) {
   updateHunters(dt);
   updateMate(dt);
   updateDigging();
+  updateBlasts(dt);
   updateLeavers(dt);
 
   // falling trees
@@ -2124,6 +2219,32 @@ function drawHunterSight() {
     ctx.fillStyle = `rgba(255,220,120,${f})`; ctx.beginPath(); ctx.arc(sh.x1, sh.y1, 9 * f + 3, 0, 7); ctx.fill();
   }
 }
+// demolition crew: little beavers in yellow hard hats, carrying dynamite until it's planted
+function drawCrew(c, b) {
+  ctx.save(); ctx.globalAlpha = b.t > BOOM_AT - 0.6 ? Math.max(0, (BOOM_AT - b.t) / 0.6) : 1;
+  drawBeaver(c, 0.66, '#9c6a3a');
+  const hx = c.x + Math.cos(c.a) * 7, hy = c.y - 6 + Math.sin(c.a) * 7;
+  ctx.fillStyle = '#ffd23f'; ctx.strokeStyle = '#8a6a00'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(hx, hy, 6, 0, 7); ctx.fill(); ctx.stroke();
+  if (b.t < FUSE_AT) { ctx.fillStyle = '#d0302a'; ctx.save(); ctx.translate(c.x - Math.cos(c.a) * 4, c.y - 10); ctx.rotate(c.a); ctx.fillRect(-7, -2.5, 14, 5); ctx.restore(); }
+  ctx.restore();
+}
+// the planted bundle: three red sticks with a burning fuse that gets shorter
+function drawDynamite(b) {
+  const left = Math.max(0, 1 - (b.t - FUSE_AT) / (BOOM_AT - FUSE_AT));
+  ctx.save(); ctx.translate(b.fx, b.fy);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(0, 4, 13, 5, 0, 0, 7); ctx.fill();
+  for (let i = -1; i <= 1; i++) { ctx.fillStyle = '#c8281f'; ctx.fillRect(i * 6 - 2.5, -16, 5, 18); ctx.fillStyle = '#f2e6c8'; ctx.fillRect(i * 6 - 2.5, -16, 5, 2.5); }
+  ctx.fillStyle = '#3b2412'; ctx.fillRect(-9, -9, 18, 3); // tape
+  const fl = 4 + 14 * left;
+  ctx.strokeStyle = '#2b2b2b'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, -16); ctx.quadraticCurveTo(5, -16 - fl * 0.6, 2, -16 - fl); ctx.stroke();
+  ctx.fillStyle = Math.random() < 0.5 ? '#ffe14d' : '#ff8a3d'; ctx.beginPath(); ctx.arc(2, -16 - fl, 3 + Math.random() * 2, 0, 7); ctx.fill();
+  ctx.restore();
+  // countdown so you know when to be clear
+  const secs = Math.ceil(BOOM_AT - b.t);
+  ctx.font = '900 16px Trebuchet MS, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#3b2412';
+  ctx.strokeText('🧨 ' + secs, b.fx, b.fy - 44); ctx.fillStyle = '#ffb347'; ctx.fillText('🧨 ' + secs, b.fx, b.fy - 44);
+}
 // Top-down pickup truck: open cab with 2 beaver drivers, bed with 2 more and your wood piled up.
 function drawTruck(t) {
   ctx.save();
@@ -2397,6 +2518,14 @@ function draw() {
   }
 
   for (const c of camps) drawCampGround(c);
+  // rubble where the demolition crew blew up a cliff
+  if (blasted.size) for (let cy = c0y; cy <= c1y; cy++) for (let cx = c0x; cx <= c1x; cx++) {
+    if (!blasted.has(cx + ',' + cy) || isWater(cx, cy)) continue;
+    for (let i = 0; i < 7; i++) {
+      const px = (cx + 0.15 + hash(cx, cy, 90 + i) * 0.7) * CELL, py = (cy + 0.15 + hash(cx, cy, 100 + i) * 0.7) * CELL, rr = 3 + hash(cx, cy, 110 + i) * 5;
+      ctx.fillStyle = i % 2 ? '#8d8d92' : '#76767c'; ctx.beginPath(); ctx.ellipse(px, py, rr, rr * 0.7, 0, 0, 7); ctx.fill();
+    }
+  }
 
   // y-sorted sprites
   const sprites = [];
@@ -2430,6 +2559,10 @@ function draw() {
     ctx.globalAlpha = 1;
   } });
   for (const t of trucks) sprites.push({ y: t.y, f: () => drawTruck(t) });
+  for (const b of blasts) {
+    if (b.t > FUSE_AT * 0.95) sprites.push({ y: b.fy + 2, f: () => drawDynamite(b) });
+    for (const c of b.crew) sprites.push({ y: c.y, f: () => drawCrew(c, b) });
+  }
   for (const b of buddies) if (b.job !== 'trucker') sprites.push({ y: b.y, f: () => {
     const sc = b.job === 'idle' ? 0.62 : b.job === 'warrior' ? 0.86 : 0.8;
     drawBeaver(b, sc, b.down ? '#7d6a5a' : b.job === 'warrior' ? '#8f5f33' : '#9c6a3a');
@@ -2463,6 +2596,13 @@ function draw() {
   for (const s of sprites) s.f();
 
   for (const e of eagles) drawEagle(e);
+  for (let i = booms.length - 1; i >= 0; i--) {
+    const k = (now - booms[i].t0) / 0.5;
+    if (k >= 1) { booms.splice(i, 1); continue; }
+    const B = booms[i];
+    ctx.fillStyle = `rgba(255,220,120,${0.85 * (1 - k)})`; ctx.beginPath(); ctx.arc(B.x, B.y, 30 + k * BLAST_R * 1.3, 0, 7); ctx.fill();
+    ctx.strokeStyle = `rgba(255,140,40,${1 - k})`; ctx.lineWidth = 6 * (1 - k) + 1; ctx.beginPath(); ctx.arc(B.x, B.y, 40 + k * BLAST_R * 1.6, 0, 7); ctx.stroke();
+  }
   for (const p of parts) {
     ctx.globalAlpha = 1 - p.t / p.life;
     ctx.fillStyle = p.c; ctx.fillRect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s);
@@ -2681,5 +2821,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, trucks, activeTrucks, cap, assignTruck, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
+window.__beaver = { blasted, blasts, blastSpot, placeBlast, byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, trucks, activeTrucks, cap, assignTruck, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
 })();

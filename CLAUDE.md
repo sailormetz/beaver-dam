@@ -37,7 +37,7 @@ Run `git commit` then `git push` to `main`. Pages updates in about a minute.
 
 - **Cookie `db_save`**: URI-encoded JSON of `wood, carry, total, felledCount, lv{teeth,carry,jaw,speed,spear,kteeth,kcarry,timber,dam}, hp, cycle, buddyMode, fam{idle,worker,warrior,trucker}, mates, fem[[st 0 wild|1 follow|2 nest, x, y, t], ...], px, py, kv`. `kv` is a save-format version (currently 1). Keep it small, because cookies ride along on every request.
 - **localStorage `db_forest`**: the felled-tree map, one 256-bit bitmap per 16×16-cell chunk, base64-encoded (`encodeFelled`/`decodeFelled`). Felled trees never grow back.
-- **localStorage `db_build`**: `{c: ['cx,cy', ...] canal cells, d: [[cx,cy,lv,pdx,pdy], ...] built dams}`. It's written only when `buildDirty` is set.
+- **localStorage `db_build`**: `{c: ['cx,cy', ...] canal cells, x: ['cx,cy', ...] blasted cliff cells, d: [[cx,cy,lv,pdx,pdy], ...] built dams}`. It's written only when `buildDirty` is set.
 - **Cookie `db_build_open`**: whether the build menu is open.
 - **When to save**: every 4s, plus `beforeunload`, `pagehide` and `visibilitychange`.
 - **Migrations live in `load()`**: old `lv.buddy` becomes workers, an old single `mate` object becomes a one-item `state.females`, the legacy `db_felled` cookie and the `dambeaver` localStorage key are read, old `db_build` dams without a level load as Lv1, and saves without `kv` reset `lv.kteeth` to 0 (one release copied it from `lv.teeth`). Always add a migration when renaming or removing saved fields.
@@ -70,6 +70,7 @@ Run `git commit` then `git push` to `main`. Pages updates in about a minute.
 - **Build menu (`#build`, B):**
   - **Canal digging** (C) is a toggle. While on, every dry cell the player stands on that touches water becomes canal, at `CANAL_COST` = 100 each. Crossing a corner digs an extra connecting cell. Digging switches itself off at 0 wood or when the menu closes.
   - **New dam** (V) goes on the nearest dug canal cell, ≥12 cells from other dams, and costs 2000 × 1.8^n.
+  - **Demolition** (X): `blastSpot()` picks the nearest cliff cell within 1.5 cells of the player that has 4-way water next to it. `placeBlast()` charges `BLAST_COST` (800) and queues a `blasts` entry. `updateBlasts` walks the 2-beaver crew in from the water cell, plants at `FUSE_AT` (1s) and runs it back out; `boom()` fires at `BOOM_AT` (3.5s): it adds the cell to `blasted`, clears kit paths, and hits everything within `BLAST_R` (100px) (enemies 120, beavers 30). `terrain()` treats `blasted` cells as open ground, `treeAt` keeps them tree-free, and the ground pass draws rubble there.
 - **Family:**
   - Kits are counted by job in `state.fam` and live as objects in `buddies` (rebuilt by `syncBuddies`).
   - **Truckers:** `fam.trucker` counts kits (always a multiple of `TRUCK_KITS` = 4). They stay in `buddies` with job `trucker` but aren't drawn, targeted or moved on their own: `trucks` holds `{x, y, a, hp, down, kits}`, rebuilt from them by `syncTrucks` on load, created/parked by `assignTruck(±1)`, driven by `updateTrucks` (convoy behind the player via `kitWalk`), drawn by `drawTruck`. `cap()` = pouch × (1 + `TRUCK_BOOST` 2 × `activeTrucks()`), where active means not wounded and not on SLEEP. Trucks are wolf/eagle targets (`hurtTruck`, 240 HP, wounded at 50%, wreck = `killKit` × 4).

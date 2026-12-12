@@ -37,7 +37,7 @@
   .up .cost { font-weight: 900; font-size: 13px; color: #ffd98a; white-space: nowrap; }
   .up .key { font-size: 10px; opacity: .6; }
   #help { position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%); color: #fff8e6; font-size: 13px; background: #0005; padding: 6px 12px; border-radius: 20px; pointer-events: none; transition: opacity 1s; }
-  body.panelOpen #help { opacity: 0; transition: none; }
+  body.panelOpen #help, #build.open ~ #help { opacity: 0; transition: none; }
   #help .mob { display: none; }
   body.touch #help .mob { display: inline; }
   body.touch #help .desk { display: none; }
@@ -101,10 +101,11 @@
   <div id="buildMenu">
     <button class="up" id="bCanal"><span class="ic">🌊</span><span><div class="nm">Dig canal: OFF</div><div class="ds"></div></span><span><div class="cost">🪵100/cell</div><div class="key">[C]</div></span></button>
     <button class="up" id="bDam"><span class="ic">🦫</span><span><div class="nm">New dam</div><div class="ds"></div></span><span><div class="cost"></div><div class="key">[V]</div></span></button>
+    <button class="up" id="bBlast"><span class="ic">🧨</span><span><div class="nm">Demolition crew</div><div class="ds"></div></span><span><div class="cost">🪵800</div><div class="key">[X]</div></span></button>
   </div>
   <button id="buildBtn">🔨 Build <span class="key">[B]</span></button>
 </div>
-<div id="help"><span class="desk">WASD / arrows to waddle · walk into trees to chomp · haul wood back to the dam · 🐝 avoid wasp nests · 🦅 steer clear of circling eagles · 🎯 stay out of hunters' vision cones · 🐺 hide at the dam at night · 💕 find females (faint pink arrows), lead up to 3 home at once · Q/E/R: worker/warrior/trucker · B: build canals &amp; new dams · 1–9 to buy · U or the 🛠️ button under a dam: upgrades (only inside a dam ring)</span><span class="mob">Hold &amp; drag anywhere to steer · walk into trees to chomp · haul wood to the dam · avoid wasps · hide at the dam at night · 🛠️ tap the button under a dam for upgrades · 💕 follow the faint pink arrows to females</span></div>
-<script src="game.js?v=1797110525"></script>
+<div id="help"><span class="desk">WASD / arrows to waddle · walk into trees to chomp · haul wood back to the dam · 🐝 avoid wasp nests · 🦅 steer clear of circling eagles · 🎯 stay out of hunters' vision cones · 🐺 hide at the dam at night · 💕 find females (faint pink arrows), lead up to 3 home at once · Q/E/R: worker/warrior/trucker · B: build canals, new dams &amp; 🧨 blow up cliffs (X) · 1–9 to buy · U or the 🛠️ button under a dam: upgrades (only inside a dam ring)</span><span class="mob">Hold &amp; drag anywhere to steer · walk into trees to chomp · haul wood to the dam · avoid wasps · hide at the dam at night · 🛠️ tap the button under a dam for upgrades · 💕 follow the faint pink arrows to females</span></div>
+<script src="game.js?v=1797110741"></script>
 </body>
 </html>
