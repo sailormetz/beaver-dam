@@ -75,6 +75,7 @@ const CANAL_COST = 100, DAM_MIN_GAP = 12 * CELL, BLAST_COST = 800;
 const outpostCost = () => Math.round(2000 * Math.pow(1.8, outposts.length));
 const totalLv = () => state.lv.dam + outposts.reduce((n, o) => n + o.lv, 0);
 let buildDirty = false;
+let widenOld = null;
 // Nurseries: beaver lodges built in a dam's pond. Each one raises a kit every NURSERY_T (4 day/night
 // cycles) while there's fish for it; a dam holds 2 per level.
 const nurseries = [];              // { x, y, t } t = seconds toward the next kit
@@ -644,6 +645,7 @@ function load() {
       const bd = JSON.parse(localStorage.getItem('db_build') || 'null');
       if (bd) {
         for (const k of bd.c || []) canals.add(k);
+        if (!bd.w && canals.size) widenOld = [...canals]; // canals from before they were 2 wide: widened once, below
         for (const k of bd.x || []) blasted.add(k);
         for (const [cx, cy, lv, px, py] of bd.d || []) outposts.push({ cx, cy, x: (cx + 0.5) * CELL, y: (cy + 0.5) * CELL, lv: lv || 1, pd: px === undefined ? pondDir(cx, cy) : [px, py] });
         for (const [x, y, t] of bd.n || []) nurseries.push({ x, y, t: t || 0 });
@@ -688,7 +690,7 @@ function save() {
     fem: state.females.map(f => [['wild', 'follow', 'nest'].indexOf(f.st), Math.round(f.x), Math.round(f.y), Math.round(f.t || 0)]), px: Math.round(state.px), py: Math.round(state.py),
   })));
   if (buildDirty || nurseries.length) { // nurseries tick, so their progress is written every save
-    try { localStorage.setItem('db_build', JSON.stringify({ c: [...canals], x: [...blasted], d: outposts.map(o => [o.cx, o.cy, o.lv, o.pd[0], o.pd[1]]), n: nurseries.map(n => [Math.round(n.x), Math.round(n.y), Math.round(n.t)]) })); buildDirty = false; } catch (e) {}
+    try { localStorage.setItem('db_build', JSON.stringify({ w: 2, c: [...canals], x: [...blasted], d: outposts.map(o => [o.cx, o.cy, o.lv, o.pd[0], o.pd[1]]), n: nurseries.map(n => [Math.round(n.x), Math.round(n.y), Math.round(n.t)]) })); buildDirty = false; } catch (e) {}
   }
   if (campsDirty) {
     try { localStorage.setItem('db_camps', JSON.stringify({ o: [...campOver].map(([k, c]) => c ? [k, c.cx, c.cy] : [k]), d: campDebt.map(Math.round) })); campsDirty = false; } catch (e) {}
@@ -699,6 +701,16 @@ function save() {
 }
 let savedFelled = -1;
 load();
+// old 1-wide canals: add the cell beside each one, across its run (east of a north–south stretch, south of an east–west one)
+if (widenOld) {
+  for (const k of widenOld) {
+    const [cx, cy] = k.split(',').map(Number), w = (x, y) => isWater(x, y);
+    const nV = w(cx, cy - 1) || w(cx, cy + 1), nH = w(cx - 1, cy) || w(cx + 1, cy);
+    const [sx, sy] = nH && !nV ? [cx, cy + 1] : [cx + 1, cy];
+    if (!isCliff(sx, sy) && !isWater(sx, sy)) canals.add(sx + ',' + sy);
+  }
+  widenOld = null; buildDirty = true;
+}
 setInterval(save, 4000);
 window.addEventListener('beforeunload', save);
 window.addEventListener('pagehide', save);
@@ -1246,10 +1258,23 @@ function outpostSpot() {
   else { spot.ok = true; spot.why = 'A new Lv1 dam: drop-off, safe, +6 fish'; }
   return spot;
 }
+// Canals are 2 cells wide: each dug cell brings the one beside it (across the way you're walking,
+// on the side of the cell you're standing in) for free.
+function canalSide(cx, cy) {
+  const vert = Math.abs(Math.sin(player.a)) > Math.abs(Math.cos(player.a));
+  const f = vert ? player.x / CELL - cx : player.y / CELL - cy, d = f >= 0.5 ? 1 : -1;
+  const sx = vert ? cx + d : cx, sy = vert ? cy : cy + d;
+  return isCliff(sx, sy) || isWater(sx, sy) ? null : [sx, sy];
+}
+function widenCanal(cx, cy, side) {
+  if (side) { canals.add(side[0] + ',' + side[1]); for (let i = 0; i < 4; i++) chip((side[0] + 0.5) * CELL + (Math.random() - .5) * 40, (side[1] + 0.5) * CELL - Math.random() * 10, i % 2 ? '#7fc3ef' : '#8b6a3a'); }
+}
 function digCanal(sp) {
   if (sp.via) digCanal({ cx: sp.via[0], cy: sp.via[1] });
   state.wood -= CANAL_COST;
+  const side = canalSide(sp.cx, sp.cy);
   canals.add(sp.cx + ',' + sp.cy); buildDirty = true; // saved by the regular 4s autosave
+  widenCanal(sp.cx, sp.cy, side);
   const x = (sp.cx + 0.5) * CELL, y = (sp.cy + 0.5) * CELL;
   for (let i = 0; i < 12; i++) chip(x + (Math.random() - .5) * 40, y - Math.random() * 10, i % 2 ? '#7fc3ef' : '#8b6a3a');
   floatText(x, y - 30, '-' + CANAL_COST + ' 🪵', '#7fd3ff', 13);
