@@ -25,12 +25,12 @@ function hash(x, y, s) {
 }
 
 const TYPES = [
-  { name: 'Sapling', hp: 2,   wood: 1,   r: 13, leaf: '#6dbb4f', dark: '#4f9a3a', shape: 'round' },
-  { name: 'Pine',    hp: 6,   wood: 3,   r: 18, leaf: '#2f7d44', dark: '#235f33', shape: 'pine' },
-  { name: 'Birch',   hp: 16,  wood: 8,   r: 21, leaf: '#9ccf5e', dark: '#78ad40', shape: 'round', bark: '#e9e4d6' },
-  { name: 'Oak',     hp: 45,  wood: 22,  r: 27, leaf: '#3f8f35', dark: '#2e7128', shape: 'round' },
-  { name: 'Redwood', hp: 140, wood: 70,  r: 31, leaf: '#2b6a3a', dark: '#1f4f2b', shape: 'pine', bark: '#8b3a1e' },
-  { name: 'Ancient', hp: 600, wood: 320, r: 40, leaf: '#1f5a4a', dark: '#153f34', shape: 'round', bark: '#4a3526' },
+  { name: 'Sapling', hp: 3,    wood: 1,   r: 13, leaf: '#6dbb4f', dark: '#4f9a3a', shape: 'round' },
+  { name: 'Pine',    hp: 10,   wood: 3,   r: 18, leaf: '#2f7d44', dark: '#235f33', shape: 'pine' },
+  { name: 'Birch',   hp: 28,   wood: 8,   r: 21, leaf: '#9ccf5e', dark: '#78ad40', shape: 'round', bark: '#e9e4d6' },
+  { name: 'Oak',     hp: 80,   wood: 22,  r: 27, leaf: '#3f8f35', dark: '#2e7128', shape: 'round' },
+  { name: 'Redwood', hp: 250,  wood: 70,  r: 31, leaf: '#2b6a3a', dark: '#1f4f2b', shape: 'pine', bark: '#8b3a1e' },
+  { name: 'Ancient', hp: 1100, wood: 320, r: 40, leaf: '#1f5a4a', dark: '#153f34', shape: 'round', bark: '#4a3526' },
 ];
 
 const riverXf = (cy) => Math.sin(cy * 0.08) * 4 + Math.sin(cy * 0.023) * 9;
@@ -122,16 +122,16 @@ function treeAt(cx, cy) {
 const UPS = [
   { id: 'teeth',  ic: '🦷', nm: 'Sharper Teeth', ds: l => `Chomp dmg ${dmgStr(dmg(l))} → ${dmgStr(dmg(l + 1))}`, base: 10, g: 1.7, max: 40 },
   { id: 'carry',  ic: '🎒', nm: 'Thicc Tail',    ds: l => `Carry ${fmt(carryCap(l))} → ${fmt(carryCap(l + 1))} · max load slow ${Math.round(maxSlow(l) * 100)}%`, base: 20, g: 1.75, max: 40 },
-  { id: 'jaw',    ic: '😮', nm: 'Bigger Jaw',    ds: l => `Chomp ${1 + l} → ${2 + l} trees at once`,   base: 30, g: 2.1, max: 10 },
-  { id: 'speed',  ic: '💨', nm: 'Zoomies',       ds: l => `Waddle speed +12%`,                          base: 15, g: 1.6, max: 15 },
+  { id: 'jaw',    ic: '😮', nm: 'Bigger Jaw',    ds: l => `Chomp ${1 + l} → ${2 + l} trees at once`,   base: 40, g: 2.5, max: 6 },
+  { id: 'speed',  ic: '💨', nm: 'Zoomies',       ds: l => `Waddle speed +8%`,                           base: 15, g: 1.6, max: 15 },
   { id: 'buddy',  ic: '🦫', nm: 'Beaver Buddy',  ds: l => `${l} → ${l + 1} helper beavers`,             base: 120, g: 2.3, max: 12 },
-  { id: 'timber', ic: '🌲', nm: 'TIMBER!',       ds: l => `Domino chance ${l * 10}% → ${(l + 1) * 10}%`, base: 80, g: 2.0, max: 8 },
+  { id: 'timber', ic: '🌲', nm: 'TIMBER!',       ds: l => `Domino chance ${l * 6}% → ${(l + 1) * 6}%`, base: 80, g: 2.0, max: 8 },
   { id: 'dam',    ic: '🏗️', nm: 'Grow the Dam',  ds: l => `Wood ×${damMult(l).toFixed(2)} → ×${damMult(l + 1).toFixed(2)}`, base: 50, g: 1.55, max: 9999 },
 ];
-const dmg = l => Math.pow(1.55, l);
+const dmg = l => Math.pow(1.4, l);
 const dmgStr = d => d < 100 ? d.toFixed(1) : fmt(d);
-const damMult = l => 1 + l * 0.3;
-const carryCap = l => Math.round(15 * Math.pow(1.5, l));
+const damMult = l => 1 + l * 0.2;
+const carryCap = l => Math.round(15 * Math.pow(1.38, l));
 const cap = () => carryCap(state.lv.carry);
 const isFull = () => state.carry >= cap() - 0.001;
 // Weight slowdown: based on how full the pouch is (carry / capacity), not raw wood, so it stays
@@ -564,7 +564,7 @@ function onFallLanded(f) {
   const T = TYPES[f.t];
   for (let i = 0; i < 8 + f.t * 4; i++) chip(f.x + f.dir * T.r * 1.6 * Math.random(), f.y - Math.random() * 10, i % 2 ? '#8b5a2b' : f.t === 2 ? '#e9e4d6' : '#5fa04a');
   // TIMBER! domino
-  if (Math.random() < state.lv.timber * 0.1) {
+  if (Math.random() < state.lv.timber * 0.06) {
     const cand = nearbyTrees(f.x + f.dir * CELL, f.y, CELL * 0.9).filter(t => t.t <= f.t + 1);
     if (cand.length) {
       fell(cand[0], f.dir, true);
@@ -609,7 +609,7 @@ function update(dt) {
   if (ml > 0) {
     mx /= ml; my /= ml;
     const inWater = isWater(Math.floor(player.x / CELL), Math.floor(player.y / CELL));
-    const sp = 170 * Math.pow(1.12, state.lv.speed) * (inWater ? 0.75 : 1) * (inGrass(player.x, player.y) ? 0.5 : 1) * weightMult();
+    const sp = 170 * Math.pow(1.08, state.lv.speed) * (inWater ? 0.75 : 1) * (inGrass(player.x, player.y) ? 0.5 : 1) * weightMult();
     moveCollide(player, player.x + mx * sp * dt, player.y + my * sp * dt, 16);
     player.a = Math.atan2(my, mx);
     player.walk += dt * sp * 0.08;
@@ -643,7 +643,7 @@ function update(dt) {
     let tx = player.x + Math.cos(w.ph * 0.7) * 18, ty = player.y - 10 + Math.sin(w.ph) * 18;
     if (leaving) { tx = w.x + (w.x - player.x); ty = w.y - 300; }
     const dx = tx - w.x, dy = ty - w.y, d = Math.hypot(dx, dy) || 1;
-    const sp = w.sp * Math.pow(1.04, state.lv.speed);
+    const sp = w.sp * Math.pow(1.03, state.lv.speed);
     w.vx += (dx / d * sp - w.vx) * Math.min(1, dt * 3);
     w.vy += (dy / d * sp - w.vy) * Math.min(1, dt * 3);
     w.x += w.vx * dt + Math.sin(w.ph * 2.3) * 0.8; w.y += w.vy * dt + Math.cos(w.ph * 1.9) * 0.8;
@@ -668,7 +668,7 @@ function update(dt) {
     }
   }
   if (player.chompT <= 0) {
-    const reach = 46 + state.lv.jaw * 6;
+    const reach = 46 + state.lv.jaw * 5;
     const near = nearbyTrees(player.x, player.y, reach).slice(0, 1 + state.lv.jaw);
     if (near.length) {
       player.chompT = 0.22;
@@ -709,7 +709,7 @@ function update(dt) {
       b.a = Math.atan2(dy, dx);
       const want = TYPES[b.target.t].r * 0.4 + 18;
       if (d > want) {
-        const sp = 150 * Math.pow(1.08, state.lv.speed) * (fromP > 350 ? 1.8 : 1);
+        const sp = 150 * Math.pow(1.05, state.lv.speed) * (fromP > 350 ? 1.8 : 1);
         const gsp = sp * (inGrass(b.x, b.y) ? 0.5 : 1);
         b.x += dx / d * gsp * dt; b.y += dy / d * gsp * dt; b.moving = true; b.walk += dt * gsp * 0.08; cliffPush(b, 12);
         // stuck behind a cliff? give up on that tree
@@ -717,7 +717,7 @@ function update(dt) {
         if (b.stuck > 1.2) { if (Math.hypot(b.x - (b.sx || 0), b.y - (b.sy || 0)) < 25) b.target = null; b.stuck = 0; b.sx = b.x; b.sy = b.y; }
       } else {
         b.chompT -= dt;
-        if (b.chompT <= 0 && !isFull()) { b.chompT = 0.35; b.chomp = 1; damage(b.target, dmg(state.lv.teeth) * 0.5, b.x); }
+        if (b.chompT <= 0 && !isFull()) { b.chompT = 0.45; b.chomp = 1; damage(b.target, dmg(state.lv.teeth) * 0.35, b.x); }
       }
     } else if (fromP > 90) {
       const dx = player.x - b.x, dy = player.y - b.y;
