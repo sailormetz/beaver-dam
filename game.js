@@ -80,11 +80,11 @@ const carryCap = l => Math.round(15 * Math.pow(1.5, l));
 const cap = () => carryCap(state.lv.carry);
 const isFull = () => state.carry >= cap() - 0.001;
 // Weight slowdown: based on how full the pouch is (carry / capacity), not raw wood, so it stays
-// relevant at every stage. Curved (^1.6) so a light load barely matters and a full load really drags:
-// 25% full ≈ -5%, 50% ≈ -15%, 75% ≈ -28%, full = -45% at Thicc Tail 0.
-// Each Thicc Tail level shaves 1% off the max penalty, down to -30%.
-const maxSlow = l => Math.max(0.30, 0.45 - l * 0.01);
-const weightMult = () => 1 - maxSlow(state.lv.carry) * Math.pow(Math.min(1, state.carry / cap()), 1.6);
+// relevant at every stage. Curved (^1.3) so a light load is mild and a full load really drags:
+// 25% full ≈ -9%, 50% ≈ -22%, 75% ≈ -38%, full = -55% at Thicc Tail 0.
+// Each Thicc Tail level shaves 1% off the max penalty, down to -40%.
+const maxSlow = l => Math.max(0.40, 0.55 - l * 0.01);
+const weightMult = () => 1 - maxSlow(state.lv.carry) * Math.pow(Math.min(1, state.carry / cap()), 1.3);
 const cost = (u, l) => Math.ceil(u.base * Math.pow(u.g, l));
 
 const state = {
