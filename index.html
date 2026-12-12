@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+<title>Dam Beaver</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #2d5a27; font-family: "Trebuchet MS", system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
+  canvas { display: block; touch-action: none; }
+  #hud { position: fixed; top: 12px; left: 12px; color: #fff8e6; text-shadow: 0 2px 0 #3b2412, 0 0 6px #0008; pointer-events: none; }
+  #wood { font-size: 40px; font-weight: 900; letter-spacing: 1px; }
+  #carry { margin: 4px 0 2px; width: 220px; }
+  #carryTxt { font-size: 16px; font-weight: 800; }
+  #carryBar { height: 10px; background: #0006; border: 2px solid #3b2412; border-radius: 6px; overflow: hidden; margin-top: 3px; }
+  #carryFill { height: 100%; width: 0; background: #9be35a; transition: width .15s; }
+  #stats { font-size: 14px; opacity: .9; margin-top: 2px; line-height: 1.4; }
+  #panel { position: fixed; top: 12px; right: 12px; width: 250px; background: #5b3a1ecc; border: 3px solid #3b2412; border-radius: 14px; padding: 10px; color: #fff3dc; box-shadow: 0 6px 0 #2a180b; }
+  #panel h2 { margin: 0 0 8px; cursor: pointer; padding-right: 22px; font-size: 16px; text-transform: uppercase; letter-spacing: 2px; text-align: center; color: #ffd98a; }
+  .up { width: 100%; display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 6px; text-align: left; margin-bottom: 6px; padding: 6px 8px; border: 2px solid #3b2412; border-radius: 10px; background: #8a5a2e; color: #fff3dc; font: inherit; cursor: pointer; box-shadow: 0 3px 0 #3b2412; }
+  .up:hover:not(:disabled) { background: #a06a38; }
+  .up:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #3b2412; }
+  .up:disabled { opacity: .45; cursor: default; }
+  .up .ic { font-size: 20px; text-align: center; }
+  .up .nm { font-weight: 800; font-size: 14px; }
+  .up .ds { font-size: 11px; opacity: .85; }
+  .up .cost { font-weight: 900; font-size: 13px; color: #ffd98a; white-space: nowrap; }
+  .up .key { font-size: 10px; opacity: .6; }
+  #help { position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%); color: #fff8e6; font-size: 13px; background: #0005; padding: 6px 12px; border-radius: 20px; pointer-events: none; transition: opacity 1s; }
+  #help .mob { display: none; }
+  body.touch #help .mob { display: inline; }
+  body.touch #help .desk { display: none; }
+  body.touch #help { display: block; bottom: auto; top: 50%; transform: translate(-50%, 80px); white-space: nowrap; max-width: 92vw; white-space: normal; text-align: center; }
+  #toggle { position: absolute; top: 8px; right: 10px; background: none; border: 0; color: #ffd98a; font-size: 16px; cursor: pointer; line-height: 1; }
+  #panel.hidden #ups { display: none; }
+  #panel.hidden h2 { margin-bottom: 0; }
+  @media (max-width: 700px) {
+    #panel { top: auto; bottom: 8px; right: 8px; left: 8px; width: auto; max-height: 40vh; overflow-y: auto; }
+    #wood { font-size: 30px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+  <div id="wood">🪵 0</div>
+  <div id="carry"><div id="carryTxt"></div><div id="carryBar"><div id="carryFill"></div></div></div>
+  <div id="stats"></div>
+</div>
+<div id="panel">
+  <button id="toggle" title="Collapse / expand">▾</button>
+  <h2>Beaver Upgrades</h2>
+  <div id="ups"></div>
+</div>
+<div id="help"><span class="desk">WASD / arrows to waddle · walk into trees to chomp · haul wood back to the dam · 1–7 to buy · U to toggle upgrades</span><span class="mob">Hold &amp; drag anywhere to steer · walk into trees to chomp · haul wood to the dam</span></div>
+<script src="game.js"></script>
+</body>
+</html>
