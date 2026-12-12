@@ -519,16 +519,16 @@ const zombies = [];
 // Warrior gear: 10 treasures out in the wild, each farther than the last (marked ❓ on the map).
 // Opening one unlocks that gear at Lv1 for every warrior; upgrade it to Lv10 at any dam.
 const GEAR = [
-  { id: 'armor', slot: 'armor',  ic: '🛡️', nm: 'Bark Armor',    d: 42,  base: 150, ds: l => `Warriors take ${l * 5}% less damage` },
-  { id: 'sword', slot: 'weapon',  ic: '⚔️', nm: 'Iron Sword',    d: 55,  base: 200, ds: l => `+${l * 3} damage per jab` },
-  { id: 'helm', slot: 'armor',   ic: '⛑️', nm: 'Acorn Helmet',  d: 68,  base: 220, ds: l => `+${l * 15} warrior HP` },
-  { id: 'boots', slot: 'armor',  ic: '👢', nm: 'Swift Boots',   d: 82,  base: 250, ds: l => `+${l * 6}% speed, jabs ${l * 4}% faster` },
-  { id: 'moss', slot: 'armor',   ic: '🌿', nm: 'Moss Cloak',    d: 96,  base: 300, ds: l => `Warriors heal ${(0.5 + 0.5 * l).toFixed(1)} HP/s anywhere` },
-  { id: 'thorns', slot: 'armor', ic: '🌵', nm: 'Thorn Mail',    d: 110, base: 350, ds: l => `Biters take ${3 + 3 * l} back` },
-  { id: 'torch', slot: 'weapon',  ic: '🔥', nm: 'Torch',         d: 125, base: 450, ds: l => `Jabs set foes on fire: ${2 * l}/s for 3s (zombies ×1.5)` },
-  { id: 'musket', slot: 'weapon', ic: '🔫', nm: 'Beaver Musket', d: 140, base: 550, ds: l => `A ${6 + 4 * l}-dmg shot every 2.5s, hits eagles up high` },
-  { id: 'bombs', slot: 'weapon',  ic: '💣', nm: 'Bomb Satchel',  d: 160, base: 650, ds: l => `Lob a bomb every 8s: ${10 + 5 * l} to every foe it lands near` },
-  { id: 'saber', slot: 'weapon',  ic: '✨', nm: 'Glow Saber',    d: 185, base: 800, ds: l => `+${l * 3} dmg, each jab also slices 2 more foes in reach` },
+  { id: 'armor', slot: 'armor',  ic: '🛡️', nm: 'Bark Armor',    d: 50,  base: 150, ds: l => `Warriors take ${l * 5}% less damage` },
+  { id: 'sword', slot: 'weapon',  ic: '⚔️', nm: 'Iron Sword',    d: 75,  base: 200, ds: l => `+${l * 3} damage per jab` },
+  { id: 'helm', slot: 'armor',   ic: '⛑️', nm: 'Acorn Helmet',  d: 100,  base: 220, ds: l => `+${l * 15} warrior HP` },
+  { id: 'boots', slot: 'armor',  ic: '👢', nm: 'Swift Boots',   d: 130,  base: 250, ds: l => `+${l * 6}% speed, jabs ${l * 4}% faster` },
+  { id: 'moss', slot: 'armor',   ic: '🌿', nm: 'Moss Cloak',    d: 160,  base: 300, ds: l => `Warriors heal ${(0.5 + 0.5 * l).toFixed(1)} HP/s anywhere` },
+  { id: 'thorns', slot: 'armor', ic: '🌵', nm: 'Thorn Mail',    d: 190, base: 350, ds: l => `Biters take ${3 + 3 * l} back` },
+  { id: 'torch', slot: 'weapon',  ic: '🔥', nm: 'Torch',         d: 225, base: 450, ds: l => `Jabs set foes on fire: ${2 * l}/s for 3s (zombies ×1.5)` },
+  { id: 'musket', slot: 'weapon', ic: '🔫', nm: 'Beaver Musket', d: 260, base: 550, ds: l => `A ${6 + 4 * l}-dmg shot every 2.5s, hits eagles up high` },
+  { id: 'bombs', slot: 'weapon',  ic: '💣', nm: 'Bomb Satchel',  d: 300, base: 650, ds: l => `Lob a bomb every 8s: ${10 + 5 * l} to every foe it lands near` },
+  { id: 'saber', slot: 'weapon',  ic: '✨', nm: 'Glow Saber',    d: 350, base: 800, ds: l => `+${l * 3} dmg, each jab also slices 2 more foes in reach` },
 ];
 const GEAR_MAX = 10, GEAR_G = 1.55;
 const gearIx = Object.fromEntries(GEAR.map((g, i) => [g.id, i]));
@@ -1047,6 +1047,7 @@ function openUpgrades() {
   setPanel(false); refreshUI();
 }
 document.getElementById('toggle').onclick = () => setPanel(true);
+document.getElementById('pClose').onclick = () => setPanel(true); // always on screen, in thumb reach
 setPanel(true);
 function buy(u) {
   const l = lvOf(u);

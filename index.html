@@ -31,6 +31,9 @@
   #carry.full .track { animation: pulse .5s infinite alternate; transform-origin: left center; }
   #panel { position: fixed; inset: 10px; max-width: 680px; margin: 0 auto; z-index: 18; display: flex; flex-direction: column; background: #5b3a1ef5; border: 3px solid #3b2412; border-radius: 16px; color: #fff3dc; box-shadow: 0 8px 0 #2a180b; overflow: hidden; }
   .pTop { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-bottom: 2px solid #3b2412; background: #4a2e16; }
+  .pBot { padding: 8px; border-top: 2px solid #3b2412; background: #4a2e16; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  #pClose { width: 100%; height: 50px; border-radius: 12px; border: 2px solid #3b2412; background: #8b5a2b; color: #fff3dc; font: 900 17px Trebuchet MS, sans-serif; cursor: pointer; box-shadow: 0 3px 0 #2a180b; }
+  #pClose:active { transform: translateY(2px); box-shadow: 0 1px 0 #2a180b; }
   .pTop h2 { margin: 0; flex: 1; font-size: 17px; text-transform: uppercase; letter-spacing: 2px; color: #ffd98a; }
   #pWood { font-weight: 900; font-size: 18px; color: #fff3dc; }
   #ups { flex: 1; overflow-y: auto; padding: 10px; touch-action: pan-y; overscroll-behavior: contain; }
@@ -174,6 +177,7 @@
 <div id="panel">
   <div class="pTop"><h2>🛠️ Upgrades</h2><span id="pWood"></span><button id="toggle" title="Close" aria-label="Close upgrades">✕</button></div>
   <div id="ups"></div>
+  <div class="pBot"><button id="pClose">✕ Close</button></div>
 </div>
 <div id="build">
   <div id="buildMenu">
@@ -216,6 +220,6 @@
     <li class="desk">Keys: Q/E worker/warrior · R/T truck/harvester out or park · G gear · M map · B build · C canal · V dam · N nursery · X demolition · 1–9 buy</li>
   </ul>
 </div>
-<script src="game.js?v=1797115016"></script>
+<script src="game.js?v=1797115109"></script>
 </body>
 </html>
