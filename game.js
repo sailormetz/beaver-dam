@@ -82,7 +82,7 @@ const isFull = () => state.carry >= cap() - 0.001;
 const cost = (u, l) => Math.ceil(u.base * Math.pow(u.g, l));
 
 const state = {
-  wood: 0, carry: 0, total: 0, felledCount: 0,
+  wood: 0, carry: 0, total: 0, felledCount: 0, hp: 100,
   lv: { teeth: 0, carry: 0, jaw: 0, speed: 0, buddy: 0, timber: 0, dam: 0 },
   felled: new Set(),
   px: (START_CX + 0.5) * CELL, py: 0.5 * CELL,
@@ -95,6 +95,13 @@ const texts = [];
 const buddies = [];
 let shake = 0, now = 0;
 let woodRate = 0, woodWindow = [], fullNag = 0, depositT = -9;
+
+// ---------- wasps ----------
+const MAX_HP = 100, WASP_DMG = 5, WASP_LIFE = 10, NEST_CHANCE = 0.025;
+const wasps = [];
+const nestPopped = new Set();
+let hurtT = -9, invulnUntil = 0;
+const hasNest = t => t.t > 0 && hash(t.cx, t.cy, 30) < NEST_CHANCE && !nestPopped.has(t.key);
 
 // ---------- save (browser cookies) ----------
 const COOKIE_AGE = 60 * 60 * 24 * 365 * 2; // 2 years
@@ -129,7 +136,7 @@ function load() {
     }
     if (!s) return;
     Object.assign(state.lv, s.lv || {});
-    state.wood = s.wood || 0; state.carry = s.carry || 0; state.total = s.total || 0; state.felledCount = s.felledCount || 0;
+    state.hp = typeof s.hp === 'number' && s.hp > 0 ? s.hp : 100; state.wood = s.wood || 0; state.carry = s.carry || 0; state.total = s.total || 0; state.felledCount = s.felledCount || 0;
     state.felled = new Set(felled);
     if (typeof s.px === 'number') { state.px = s.px; state.py = s.py; }
   } catch (e) {}
@@ -138,7 +145,7 @@ function save() {
   const r = n => Math.round(n * 100) / 100;
   setCookie('db_save', encodeURIComponent(JSON.stringify({
     wood: r(state.wood), carry: r(state.carry), total: r(state.total), felledCount: state.felledCount,
-    lv: state.lv, px: Math.round(state.px), py: Math.round(state.py),
+    lv: state.lv, hp: Math.ceil(player.hp), px: Math.round(state.px), py: Math.round(state.py),
   })));
   // newest stumps first, until the cookie budget is used up
   const keys = [...state.felled];
@@ -157,7 +164,7 @@ window.addEventListener('beforeunload', save);
 window.addEventListener('pagehide', save);
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
-const player = { x: state.px, y: state.py, a: 0, moving: false, chomp: 0, chompT: 0, walk: 0 };
+const player = { x: state.px, y: state.py, a: 0, moving: false, chomp: 0, chompT: 0, walk: 0, hp: state.hp };
 function syncBuddies() {
   while (buddies.length < state.lv.buddy) {
     buddies.push({ x: player.x + (Math.random() - .5) * 80, y: player.y + (Math.random() - .5) * 80, a: 0, target: null, chompT: Math.random(), chomp: 0, walk: 0, moving: false });
@@ -184,7 +191,7 @@ let pointer = null; // { id, x, y, ox, oy }
 cv.addEventListener('pointerdown', e => {
   if (pointer) return;
   pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: e.clientX, oy: e.clientY, touch: e.pointerType !== 'mouse' || IS_TOUCH };
-  cv.setPointerCapture(e.pointerId);
+  try { cv.setPointerCapture(e.pointerId); } catch (err) {}
   e.preventDefault();
 });
 cv.addEventListener('pointermove', e => {
@@ -244,6 +251,10 @@ function refreshUI() {
     b.disabled = maxed || state.wood < c;
   });
   document.getElementById('wood').textContent = '🪵 ' + fmt(Math.floor(state.wood));
+  const hpF = Math.max(0, player.hp) / MAX_HP;
+  document.getElementById('hpTxt').textContent = `❤️ ${Math.ceil(Math.max(0, player.hp))} / ${MAX_HP}` + (wasps.length ? `   🐝×${wasps.length}` : '');
+  document.getElementById('hpFill').style.width = (hpF * 100) + '%';
+  document.getElementById('hpFill').style.background = hpF > 0.5 ? '#ff6b8a' : hpF > 0.25 ? '#ff8a3d' : '#ff3d3d';
   const c = cap(), f = Math.min(1, state.carry / c);
   document.getElementById('carryTxt').textContent = `🎒 ${fmt(state.carry)} / ${fmt(c)}${f >= 1 ? '  FULL — go to the dam!' : ''}`;
   document.getElementById('carryFill').style.width = (f * 100) + '%';
@@ -284,14 +295,49 @@ function damage(t, amt, fromX) {
   const cur = hp.has(t.key) ? hp.get(t.key) : T.hp;
   const left = cur - amt;
   hitT.set(t.key, now);
+  if (hasNest(t)) popNest(t);
   for (let i = 0; i < 2; i++) chip(t.x + (Math.random() - .5) * 10, t.y - 6, '#d9a066');
   if (left <= 0) fell(t, t.x >= fromX ? 1 : -1);
   else hp.set(t.key, left);
 }
 
+function popNest(t) {
+  nestPopped.add(t.key);
+  const T = TYPES[t.t];
+  const nx = t.x + T.r * 0.5, ny = t.y - T.r * 0.9;
+  const n = 3 + Math.floor(hash(t.cx, t.cy, 31) * 3);
+  for (let i = 0; i < n; i++) {
+    wasps.push({ x: nx + (Math.random() - .5) * 20, y: ny + (Math.random() - .5) * 20, vx: 0, vy: 0, born: now, cd: 0.6 + Math.random() * 0.5, ph: Math.random() * 7, sp: 120 + Math.random() * 30 });
+  }
+  floatText(nx, ny - 20, 'BZZZ! WASPS!', '#ffe14d', 20);
+  shake = Math.max(shake, 5);
+}
+
+function hurtPlayer(amt) {
+  if (now < invulnUntil) return;
+  player.hp -= amt; hurtT = now;
+  floatText(player.x + (Math.random() - .5) * 20, player.y - 34, '-' + amt, '#ff5a4a', 18);
+  shake = Math.max(shake, 5);
+  if (player.hp <= 0) faint();
+}
+
+function faint() {
+  const lost = state.carry;
+  floatText(player.x, player.y - 60, 'FAINTED!', '#ff5a4a', 30);
+  if (lost > 0) floatText(player.x, player.y - 34, `dropped ${fmt(lost)} wood`, '#ff8a6b', 16);
+  state.carry = 0;
+  wasps.length = 0;
+  player.x = (START_CX + 0.5) * CELL; player.y = 0.5 * CELL;
+  player.hp = MAX_HP;
+  invulnUntil = now + 2.5;
+  for (const b of buddies) { b.x = player.x + (Math.random() - .5) * 80; b.y = player.y + (Math.random() - .5) * 80; b.target = null; }
+  floatText(player.x, player.y - 50, 'woke up at the dam', '#fff3a0', 16);
+}
+
 function fell(t, dir, chained) {
   if (state.felled.has(t.key)) return;
   state.felled.add(t.key);
+  if (hasNest(t)) popNest(t);
   hp.delete(t.key);
   const T = TYPES[t.t];
   const room = Math.max(0, cap() - state.carry);
@@ -366,6 +412,35 @@ function update(dt) {
     if (state.lv.dam > 0) floatText(DAM_X, DAM_Y - 16, `(dam bonus ×${damMult(state.lv.dam).toFixed(2)})`, '#bfefff', 13);
     for (let i = 0; i < Math.min(40, 6 + state.carry / 3); i++) chip(DAM_X + (Math.random() - .5) * 60, DAM_Y - Math.random() * 20, i % 2 ? '#8b5a2b' : '#e1b77e');
     state.carry = 0; depositT = now; shake = Math.max(shake, 4);
+  }
+
+  // healing: fast at the dam, slow trickle elsewhere once you've been left alone a bit
+  const atDam = Math.hypot(player.x - DAM_X, player.y - DAM_Y) < damZone();
+  if (player.hp < MAX_HP) {
+    const rate = atDam ? 40 : now - hurtT > 4 ? 2 : 0;
+    player.hp = Math.min(MAX_HP, player.hp + rate * dt);
+  }
+  state.hp = player.hp;
+
+  // wasps chase the beaver
+  for (let i = wasps.length - 1; i >= 0; i--) {
+    const w = wasps[i], age = now - w.born;
+    if (age > WASP_LIFE) { wasps.splice(i, 1); continue; }
+    w.ph += dt * 9;
+    const leaving = age > WASP_LIFE - 1;
+    let tx = player.x + Math.cos(w.ph * 0.7) * 18, ty = player.y - 10 + Math.sin(w.ph) * 18;
+    if (leaving) { tx = w.x + (w.x - player.x); ty = w.y - 300; }
+    const dx = tx - w.x, dy = ty - w.y, d = Math.hypot(dx, dy) || 1;
+    const sp = w.sp * Math.pow(1.04, state.lv.speed);
+    w.vx += (dx / d * sp - w.vx) * Math.min(1, dt * 3);
+    w.vy += (dy / d * sp - w.vy) * Math.min(1, dt * 3);
+    w.x += w.vx * dt + Math.sin(w.ph * 2.3) * 0.8; w.y += w.vy * dt + Math.cos(w.ph * 1.9) * 0.8;
+    w.cd -= dt;
+    if (!leaving && w.cd <= 0 && Math.hypot(w.x - player.x, w.y - (player.y - 6)) < 22) {
+      w.cd = 1.1; hurtPlayer(WASP_DMG);
+      if (!wasps.length) break; // fainted: swarm cleared
+      w.vx = -w.vx * 1.5; w.vy = -w.vy * 1.5; // bounce off after stinging
+    }
   }
 
   // auto-chomp
@@ -476,6 +551,22 @@ function drawTree(t, x, y, alpha, hitAgo) {
     ctx.fillStyle = 'rgba(255,255,255,0.12)';
     ctx.beginPath(); ctx.arc(-r * 0.25, cy0 - r * 0.35, r * 0.3, 0, 7); ctx.fill();
   }
+  if (alpha === 1 && t.cx !== undefined && hasNest(t)) {
+    const nx = r * 0.5, ny = -th + 2;
+    ctx.strokeStyle = '#4a3526'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(nx, ny - 10); ctx.lineTo(nx, ny - 4); ctx.stroke();
+    ctx.fillStyle = '#c9b48a';
+    ctx.beginPath(); ctx.ellipse(nx, ny + 4, 7, 9, 0, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#8a7650'; ctx.lineWidth = 1;
+    for (let k = -1; k <= 1; k++) { ctx.beginPath(); ctx.ellipse(nx, ny + 4 + k * 4, 6.5, 1.5, 0, 0, Math.PI); ctx.stroke(); }
+    ctx.fillStyle = '#3b2412'; ctx.beginPath(); ctx.arc(nx, ny + 10, 1.8, 0, 7); ctx.fill();
+    // a couple of idle wasps buzzing around it
+    for (let k = 0; k < 2; k++) {
+      const a = now * (5 + k) + k * 3 + t.cx;
+      ctx.fillStyle = '#ffd400';
+      ctx.beginPath(); ctx.arc(nx + Math.cos(a) * 12, ny + 4 + Math.sin(a * 1.3) * 10, 2, 0, 7); ctx.fill();
+    }
+  }
   ctx.restore();
   // hp bar
   if (left !== undefined && alpha === 1) {
@@ -484,6 +575,29 @@ function drawTree(t, x, y, alpha, hitAgo) {
     ctx.fillStyle = frac > 0.5 ? '#9be35a' : frac > 0.25 ? '#ffd23f' : '#ff6b3d';
     ctx.fillRect(x - bw / 2, y - th - r * 2.2 - 6, bw * frac, 5);
   }
+}
+
+function drawWasp(w) {
+  const age = now - w.born;
+  const fade = Math.min(1, (WASP_LIFE - age) / 1);
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, fade);
+  ctx.translate(w.x, w.y);
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  ctx.beginPath(); ctx.ellipse(0, 26, 5, 2, 0, 0, 7); ctx.fill();
+  ctx.rotate(Math.atan2(w.vy, w.vx));
+  // wings
+  const flap = Math.sin(now * 60 + w.ph) * 0.5 + 0.5;
+  ctx.fillStyle = 'rgba(230,245,255,0.75)';
+  ctx.beginPath(); ctx.ellipse(-1, -4 - flap * 2, 5, 3, -0.4, 0, 7); ctx.ellipse(-1, 4 + flap * 2, 5, 3, 0.4, 0, 7); ctx.fill();
+  // body
+  ctx.fillStyle = '#ffd400';
+  ctx.beginPath(); ctx.ellipse(0, 0, 7, 4, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#1a1a1a';
+  ctx.fillRect(-3, -4, 2, 8); ctx.fillRect(1, -4, 2, 8);
+  ctx.beginPath(); ctx.arc(6.5, 0, 2.6, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-7, -1.2); ctx.lineTo(-10, 0); ctx.lineTo(-7, 1.2); ctx.fill();
+  ctx.restore();
 }
 
 function drawBeaver(b, scale, tint) {
@@ -630,8 +744,11 @@ function draw() {
     ctx.restore();
   } });
   for (const b of buddies) sprites.push({ y: b.y, f: () => drawBeaver(b, 0.8, '#9c6a3a') });
+  for (const w of wasps) sprites.push({ y: w.y + 30, f: () => drawWasp(w) });
   player.logs = state.carry <= 0 ? 0 : Math.max(1, Math.ceil(Math.min(1, state.carry / cap()) * 6));
-  sprites.push({ y: player.y, f: () => drawBeaver(player, 1) });
+  const hurtFlash = now - hurtT < 0.15 ? '#d0453a' : null;
+  const blink = now < invulnUntil && Math.floor(now * 12) % 2 === 0;
+  if (!blink) sprites.push({ y: player.y, f: () => drawBeaver(player, 1, hurtFlash) });
   sprites.sort((a, b) => a.y - b.y);
   for (const s of sprites) s.f();
 
@@ -649,6 +766,15 @@ function draw() {
     ctx.strokeText(t.s, t.x, y); ctx.fillStyle = t.c; ctx.fillText(t.s, t.x, y);
   }
   ctx.globalAlpha = 1;
+
+  // hurt vignette
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const hurtA = Math.max(0, 0.45 - (now - hurtT) * 1.2) + (player.hp < 30 ? 0.12 + Math.sin(now * 6) * 0.06 : 0);
+  if (hurtA > 0) {
+    const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.75);
+    vg.addColorStop(0, 'rgba(200,30,20,0)'); vg.addColorStop(1, `rgba(200,30,20,${hurtA})`);
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+  }
 
   // arrow to dam when far away
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -727,5 +853,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { state, player, buy, UPS };
+window.__beaver = { state, player, buy, UPS, wasps, popNest, treeAt, hasNest };
 })();

@@ -10,7 +10,10 @@
   canvas { display: block; touch-action: none; }
   #hud { position: fixed; top: 12px; left: 12px; color: #fff8e6; text-shadow: 0 2px 0 #3b2412, 0 0 6px #0008; pointer-events: none; }
   #wood { font-size: 40px; font-weight: 900; letter-spacing: 1px; }
-  #carry { margin: 4px 0 2px; width: 220px; }
+  #carry, #hp { margin: 4px 0 2px; width: 220px; }
+  #hpTxt { font-size: 16px; font-weight: 800; }
+  #hpBar { height: 10px; background: #0006; border: 2px solid #3b2412; border-radius: 6px; overflow: hidden; margin-top: 3px; }
+  #hpFill { height: 100%; width: 100%; background: #ff6b8a; transition: width .15s; }
   #carryTxt { font-size: 16px; font-weight: 800; }
   #carryBar { height: 10px; background: #0006; border: 2px solid #3b2412; border-radius: 6px; overflow: hidden; margin-top: 3px; }
   #carryFill { height: 100%; width: 0; background: #9be35a; transition: width .15s; }
@@ -44,6 +47,7 @@
 <canvas id="c"></canvas>
 <div id="hud">
   <div id="wood">🪵 0</div>
+  <div id="hp" class="bar"><div id="hpTxt"></div><div id="hpBar"><div id="hpFill"></div></div></div>
   <div id="carry"><div id="carryTxt"></div><div id="carryBar"><div id="carryFill"></div></div></div>
   <div id="stats"></div>
 </div>
@@ -52,7 +56,7 @@
   <h2>Beaver Upgrades</h2>
   <div id="ups"></div>
 </div>
-<div id="help"><span class="desk">WASD / arrows to waddle · walk into trees to chomp · haul wood back to the dam · 1–7 to buy · U to toggle upgrades</span><span class="mob">Hold &amp; drag anywhere to steer · walk into trees to chomp · haul wood to the dam</span></div>
+<div id="help"><span class="desk">WASD / arrows to waddle · walk into trees to chomp · haul wood back to the dam · 🐝 avoid wasp nests · 1–7 to buy · U to toggle upgrades</span><span class="mob">Hold &amp; drag anywhere to steer · walk into trees to chomp · haul wood to the dam · avoid wasp nests</span></div>
 <script src="game.js"></script>
 </body>
 </html>
