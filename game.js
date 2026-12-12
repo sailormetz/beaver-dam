@@ -442,7 +442,7 @@ window.addEventListener('keydown', e => {
   keys[e.key.toLowerCase()] = true;
   const n = parseInt(e.key, 10);
   if (n >= 1 && n <= UPS.length) buy(UPS[n - 1]);
-  if (e.key.toLowerCase() === 'u') togglePanel();
+  if (e.key.toLowerCase() === 'u') { if (document.getElementById('panel').classList.contains('hidden')) openUpgrades(); else setPanel(true); }
   if (e.key.toLowerCase() === 'b') toggleBuild();
   if (e.key.toLowerCase() === 'c') setDigging(!digging);
   if (e.key.toLowerCase() === 'v') placeOutpost();
@@ -462,7 +462,7 @@ let pointer = null; // { id, x, y, ox, oy }
 let mouseAt = null;
 cv.addEventListener('pointerdown', e => {
   const ic = iconAt(e.clientX, e.clientY);
-  if (ic) { setBuddyMode(ic.mode); e.preventDefault(); return; }
+  if (ic) { if (ic.mode === 'ups') openUpgrades(); else setBuddyMode(ic.mode); e.preventDefault(); return; }
   if (pointer) return;
   pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: e.clientX, oy: e.clientY, touch: e.pointerType !== 'mouse' || IS_TOUCH };
   try { cv.setPointerCapture(e.pointerId); } catch (err) {}
@@ -488,17 +488,19 @@ const upsEl = document.getElementById('ups');
 const famEl = document.createElement('div');
 famEl.className = 'fam';
 famEl.innerHTML = `<div class="famHead"><span>🦫 Family</span><b id="famCount"></b></div>
-  <div class="famRow"><span>🍼 Kits resting</span><b id="fIdle">0</b></div>
-  <div class="famRow"><span>🪓 Workers <i>[Q]</i></span><button data-j="worker" data-d="-1">−</button><b id="fWorker">0</b><button data-j="worker" data-d="1">+</button></div>
-  <div class="famRow"><span>🗡️ Warriors <i>[E]</i></span><button data-j="warrior" data-d="-1">−</button><b id="fWarrior">0</b><button data-j="warrior" data-d="1">+</button></div>
+  <div class="famIdle">🍼 Kits resting at home: <b id="fIdle">0</b></div>
+  <div class="famJobs">
+    <div class="famJob"><div class="fjName">🪓 Workers <i>[Q]</i></div><div class="fjN" id="fWorker">0</div>
+      <div class="fjBtns"><button data-j="worker" data-d="-1" title="Send one home to rest">−</button><button data-j="worker" data-d="1" title="Make one a worker">+</button></div></div>
+    <div class="famJob"><div class="fjName">🗡️ Warriors <i>[E]</i></div><div class="fjN" id="fWarrior">0</div>
+      <div class="fjBtns"><button data-j="warrior" data-d="-1" title="Send one home to rest">−</button><button data-j="warrior" data-d="1" title="Make one a warrior">+</button></div></div>
+  </div>
+  <div class="famHint">+ takes a resting kit first, otherwise moves one over from the other job</div>
   <div class="famNote" id="famNote"></div>`;
 famEl.querySelectorAll('button').forEach(b => { b.onclick = () => assign(b.dataset.j, +b.dataset.d); });
 upsEl.appendChild(famEl);
-const upNote = document.createElement('div');
-upNote.className = 'upNote';
-upNote.textContent = '🔒 Upgrades unlock inside a safe zone (any dam ring)';
-upsEl.appendChild(upNote);
 let lockNag = -9;
+delCookie('db_panel'); // old open/closed preference, no longer used
 const btns = UPS.map((u, i) => {
   const b = document.createElement('button');
   b.className = 'up';
@@ -507,17 +509,23 @@ const btns = UPS.map((u, i) => {
   upsEl.appendChild(b);
   return b;
 });
+// The Family & Upgrades panel only opens inside a dam's safe ring (UPGRADES button under the dam, or U),
+// and closes itself as soon as you walk out.
 function setPanel(hidden) {
-  const p = document.getElementById('panel');
-  p.classList.toggle('hidden', hidden);
-  document.getElementById('toggle').textContent = hidden ? '▸' : '▾';
+  if (!hidden && !inSafeZone(player.x, player.y)) hidden = true;
+  document.getElementById('panel').classList.toggle('hidden', hidden);
+  document.body.classList.toggle('panelOpen', !hidden);
   if (!hidden && NARROW.matches && buildEl.classList.contains('open')) setBuild(false);
-  setCookie('db_panel', hidden ? '1' : '0');
 }
-const togglePanel = () => setPanel(!document.getElementById('panel').classList.contains('hidden'));
-document.getElementById('toggle').onclick = togglePanel;
-document.querySelector('#panel h2').onclick = togglePanel;
-setPanel(getCookie('db_panel') ? getCookie('db_panel') === '1' : IS_TOUCH);
+function openUpgrades() {
+  if (!inSafeZone(player.x, player.y)) {
+    if (now - lockNag > 1.5) { lockNag = now; floatText(player.x, player.y - 44, '🔒 Walk into a dam ring to upgrade', '#ffd678', 15); }
+    return;
+  }
+  setPanel(false); refreshUI();
+}
+document.getElementById('toggle').onclick = () => setPanel(true);
+setPanel(true);
 function buy(u) {
   const l = lvOf(u);
   if (l >= u.max) return;
@@ -543,6 +551,7 @@ const $hpFill = $('hpFill'), $carryFill = $('carryFill'), $carry = $('carry');
 const RING_C = 2 * Math.PI * 19;
 function refreshUI() {
   const safeNow = inSafeZone(player.x, player.y);
+  if (!safeNow && !document.getElementById('panel').classList.contains('hidden')) setPanel(true);
   UPS.forEach((u, i) => {
     const b = btns[i], l = lvOf(u), maxed = l >= u.max, c = cost(u, l);
     b.querySelector('.lv').textContent = l ? `Lv${l}` : '';
@@ -550,7 +559,6 @@ function refreshUI() {
     b.querySelector('.cost').textContent = maxed ? '—' : '🪵' + fmt(c);
     b.disabled = maxed || state.wood < c || !safeNow;
   });
-  upNote.style.display = safeNow ? 'none' : '';
   refreshBuild();
   $wood.textContent = '🪵 ' + fmt(Math.floor(state.wood));
   const capN = popCap(), fs = famSize();
@@ -1028,7 +1036,7 @@ function birth(m) {
   shake = Math.max(shake, 4);
   leavers.push({ x: m.x, y: m.y, a: Math.random() * 7, walk: 0, moving: true, chomp: 0, bow: true, t: 0 });
   state.mate = null;
-  setPanel(false);
+  setPanel(false); // pops open if you're at the dam to see them
   refreshUI(); save();
 }
 function updateLeavers(dt) {
@@ -1867,11 +1875,16 @@ function edgeArrow(wx, wy, col, name, urgent, size) {
 
 // ---------- buddy command buttons at the dam ----------
 const ICON_R = 20;
+// buttons under every dam: SLEEP / WORK for the family (once you have workers or warriors),
+// and UPGRADES below them, which opens the Family & Upgrades panel
 function buddyIcons() {
-  const out = [];
-  for (const d of allDams()) out.push(
-    { mode: 'sleep', x: d.x - 30, y: d.y + 66, ic: '💤', lbl: 'SLEEP' },
-    { mode: 'work',  x: d.x + 30, y: d.y + 66, ic: '🪓', lbl: 'WORK' });
+  const out = [], fam = state.fam.worker || state.fam.warrior;
+  for (const d of allDams()) {
+    if (fam) out.push(
+      { mode: 'sleep', x: d.x - 30, y: d.y + 66, ic: '💤', lbl: 'SLEEP' },
+      { mode: 'work',  x: d.x + 30, y: d.y + 66, ic: '🪓', lbl: 'WORK' });
+    out.push({ mode: 'ups', x: d.x, y: d.y + (fam ? 122 : 66), ic: '🛠️', lbl: 'UPGRADES', d });
+  }
   return out;
 }
 function setBuddyMode(mode) {
@@ -1882,23 +1895,28 @@ function setBuddyMode(mode) {
   save();
 }
 function iconAt(sx, sy) {
-  if (!state.fam.worker && !state.fam.warrior) return null;
   const wx = sx / ZOOM + player.x - VW() / 2, wy = sy / ZOOM + player.y - VH() / 2;
   return buddyIcons().find(ic => Math.hypot(wx - ic.x, wy - ic.y) < ICON_R + 6) || null;
 }
 function drawBuddyIcons() {
-  if (!state.fam.worker && !state.fam.warrior) return;
   const hover = pointer ? null : mouseAt && iconAt(mouseAt.x, mouseAt.y);
+  const open = !document.getElementById('panel').classList.contains('hidden');
   for (const ic of buddyIcons()) {
-    const on = state.buddyMode === ic.mode;
+    if (Math.abs(ic.x - player.x) > VW() || Math.abs(ic.y - player.y) > VH()) continue;
+    const here = ic.mode === 'ups' && Math.hypot(player.x - ic.d.x, player.y - ic.d.y) < ic.d.r;
+    const on = ic.mode === 'ups' ? open && here : state.buddyMode === ic.mode;
+    if (ic.mode === 'ups' && here && !open) { // gentle pulse so you notice it when you arrive
+      ctx.strokeStyle = `rgba(255,217,138,${0.4 + Math.sin(now * 5) * 0.3})`; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(ic.x, ic.y, ICON_R + 6 + Math.sin(now * 5) * 2, 0, 7); ctx.stroke();
+    }
     const r = ICON_R * (hover === ic ? 1.1 : 1);
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
     ctx.beginPath(); ctx.arc(ic.x, ic.y + 3, r, 0, 7); ctx.fill();
-    ctx.fillStyle = on ? (ic.mode === 'sleep' ? '#4a5bb0' : '#d98a2b') : '#8a5a2e';
+    ctx.fillStyle = on ? (ic.mode === 'sleep' ? '#4a5bb0' : ic.mode === 'ups' ? '#3f8f35' : '#d98a2b') : '#8a5a2e';
     ctx.strokeStyle = on ? '#fff3dc' : '#3b2412'; ctx.lineWidth = on ? 3 : 2;
     ctx.beginPath(); ctx.arc(ic.x, ic.y, r, 0, 7); ctx.fill(); ctx.stroke();
     ctx.font = `${Math.round(r * 0.95)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.globalAlpha = on ? 1 : 0.7;
+    ctx.globalAlpha = on || (ic.mode === 'ups' && here) ? 1 : 0.7;
     ctx.fillText(ic.ic, ic.x, ic.y + 1);
     ctx.globalAlpha = 1; ctx.textBaseline = 'alphabetic';
     ctx.font = '900 11px Trebuchet MS, sans-serif';

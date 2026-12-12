@@ -25,8 +25,8 @@
   #hpFill { background: #ff6b8a; width: 100%; }
   #carryFill { background: #9be35a; }
   #carry.full .track { animation: pulse .5s infinite alternate; transform-origin: left center; }
-  #panel { position: fixed; top: 12px; right: 12px; width: 250px; background: #5b3a1ecc; border: 3px solid #3b2412; border-radius: 14px; padding: 10px; color: #fff3dc; box-shadow: 0 6px 0 #2a180b; }
-  #panel h2 { margin: 0 0 8px; cursor: pointer; padding-right: 22px; font-size: 16px; text-transform: uppercase; letter-spacing: 2px; text-align: center; color: #ffd98a; }
+  #panel { position: fixed; top: 12px; right: 12px; width: 280px; max-height: calc(100vh - 24px); overflow-y: auto; background: #5b3a1ecc; border: 3px solid #3b2412; border-radius: 14px; padding: 10px; color: #fff3dc; box-shadow: 0 6px 0 #2a180b; }
+  #panel h2 { margin: 0 0 8px; padding-right: 22px; font-size: 16px; text-transform: uppercase; letter-spacing: 2px; text-align: center; color: #ffd98a; }
   .up { width: 100%; display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 6px; text-align: left; margin-bottom: 6px; padding: 6px 8px; border: 2px solid #3b2412; border-radius: 10px; background: #8a5a2e; color: #fff3dc; font: inherit; cursor: pointer; box-shadow: 0 3px 0 #3b2412; }
   .up:hover:not(:disabled) { background: #a06a38; }
   .up:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #3b2412; }
@@ -43,15 +43,21 @@
   body.touch #help { display: block; bottom: auto; top: 50%; transform: translate(-50%, 80px); white-space: nowrap; max-width: 92vw; white-space: normal; text-align: center; }
   .fam { background: #3b2412aa; border: 2px solid #3b2412; border-radius: 10px; padding: 6px 8px; margin-bottom: 8px; font-size: 13px; }
   .famHead { display: flex; justify-content: space-between; font-weight: 900; color: #ffd98a; margin-bottom: 4px; }
-  .famRow { display: grid; grid-template-columns: 1fr 24px 26px 24px; align-items: center; gap: 4px; margin: 3px 0; }
-  .famRow:first-of-type { grid-template-columns: 1fr 26px; }
-  .famRow i { font-style: normal; font-size: 10px; opacity: .6; }
-  .famRow b { text-align: center; }
-  body.touch .famRow i { display: none; }
-  .famRow button { height: 22px; padding: 0; border: 2px solid #3b2412; border-radius: 6px; background: #8a5a2e; color: #fff3dc; font: inherit; font-weight: 900; cursor: pointer; }
-  .famRow button:disabled { opacity: .4; cursor: default; }
+  .famIdle { margin: 2px 0 6px; }
+  .famJobs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .famJob { background: #5b3a1e; border: 2px solid #3b2412; border-radius: 10px; padding: 6px; text-align: center; }
+  .fjName { font-weight: 900; font-size: 13px; }
+  .fjName i { font-style: normal; font-size: 10px; opacity: .6; }
+  body.touch .fjName i { display: none; }
+  .fjN { font-size: 26px; font-weight: 900; line-height: 1.1; color: #ffd98a; }
+  .fjBtns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px; }
+  .fjBtns button { height: 40px; padding: 0; border: 2px solid #3b2412; border-radius: 9px; background: #8a5a2e; color: #fff3dc; font: inherit; font-size: 24px; font-weight: 900; line-height: 1; cursor: pointer; box-shadow: 0 3px 0 #3b2412; touch-action: manipulation; }
+  .fjBtns button[data-d="1"] { background: #3f8f35; }
+  .fjBtns button:hover:not(:disabled) { filter: brightness(1.15); }
+  .fjBtns button:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #3b2412; }
+  .fjBtns button:disabled { opacity: .35; cursor: default; }
+  .famHint { font-size: 10px; opacity: .6; margin-top: 5px; text-align: center; }
   .famNote { font-size: 11px; color: #ffcfe6; margin-top: 4px; line-height: 1.3; }
-  .upNote { font-size: 12px; text-align: center; color: #ffd678; background: #0004; border-radius: 8px; padding: 5px; margin-bottom: 6px; }
   #build { position: fixed; left: 12px; bottom: 12px; width: 230px; }
   #buildMenu { display: none; background: #5b3a1ecc; border: 3px solid #3b2412; border-radius: 14px; padding: 8px 8px 2px; margin-bottom: 6px; color: #fff3dc; box-shadow: 0 6px 0 #2a180b; }
   #build.open #buildMenu { display: block; }
@@ -63,11 +69,11 @@
   #buildBtn .key { font-size: 10px; opacity: .6; }
   body.touch .key { display: none; }
   #toggle { position: absolute; top: 8px; right: 10px; background: none; border: 0; color: #ffd98a; font-size: 16px; cursor: pointer; line-height: 1; }
-  #panel.hidden #ups { display: none; }
-  #panel.hidden h2 { margin-bottom: 0; }
+  #panel.hidden { display: none; }
   @media (max-width: 700px) {
-    #build { bottom: 66px; left: 8px; width: 210px; }
-    #panel { top: auto; bottom: 8px; right: 8px; left: 8px; width: auto; max-height: 40vh; overflow-y: auto; }
+    #build { bottom: 12px; left: 8px; width: 210px; }
+    body.panelOpen #build { display: none; }
+    #panel { top: auto; bottom: 8px; right: 8px; left: 8px; width: auto; max-height: 52vh; overflow-y: auto; }
     #wood { font-size: 28px; }
     #ring { width: 40px; height: 40px; }
   }
@@ -84,7 +90,7 @@
   <div class="bar" id="carry" title="Carrying"><span>🎒</span><div class="track"><div class="fill" id="carryFill"></div></div></div>
 </div>
 <div id="panel">
-  <button id="toggle" title="Collapse / expand">▾</button>
+  <button id="toggle" title="Close">✕</button>
   <h2>Family &amp; Upgrades</h2>
   <div id="ups"></div>
 </div>
@@ -95,7 +101,7 @@
   </div>
   <button id="buildBtn">🔨 Build <span class="key">[B]</span></button>
 </div>
-<div id="help"><span class="desk">WASD / arrows to waddle · walk into trees to chomp · haul wood back to the dam · 🐝 avoid wasp nests · 🦅 steer clear of circling eagles · 🐺 hide at the dam at night · 💕 find a female (pink arrow) to grow your family · Q/E: worker/warrior · B: build canals &amp; new dams · 1–7 to buy · U to toggle panel</span><span class="mob">Hold &amp; drag anywhere to steer · walk into trees to chomp · haul wood to the dam · avoid wasps · hide at the dam at night · 💕 follow the pink arrow to a mate</span></div>
-<script src="game.js?v=1797105900"></script>
+<div id="help"><span class="desk">WASD / arrows to waddle · walk into trees to chomp · haul wood back to the dam · 🐝 avoid wasp nests · 🦅 steer clear of circling eagles · 🐺 hide at the dam at night · 💕 find a female (pink arrow) to grow your family · Q/E: worker/warrior · B: build canals &amp; new dams · 1–7 to buy · U or the 🛠️ button under a dam: upgrades (only inside a dam ring)</span><span class="mob">Hold &amp; drag anywhere to steer · walk into trees to chomp · haul wood to the dam · avoid wasps · hide at the dam at night · 🛠️ tap the button under a dam for upgrades · 💕 follow the pink arrow to a mate</span></div>
+<script src="game.js?v=1797106259"></script>
 </body>
 </html>
