@@ -258,6 +258,12 @@ const WOLF_DMG = 15, WOLF_BITE_CD = 1.3, WOLF_SPEED = 150, WOLF_LUNGE = 235, PAC
 const WOLF_HP = 120, WARRIOR_HP = 80, JAB_CD = 0.8, GESTATION = 120; // one full day + night
 const famSize = () => state.fam.idle + state.fam.worker + state.fam.warrior;
 const wolves = [];
+// Eagles: always out, day and night. Each one owns a territory and circles over it; get too close
+// and it dive-bombs you (or any beaver). Tougher than wolves: more HP, bigger hits, and spears only
+// reach it when it swoops low.
+const EAGLE_HP = 260, EAGLE_DMG = 25, EAGLE_AGGRO = 165, EAGLE_LEASH = 520, EAGLE_RESPAWN = 240, EAGLE_CHUNK = 20;
+const eagles = [];
+const deadEagles = new Map(); // territory key -> time killed
 let nightSpawned = false, warned = false;
 const isNight = () => state.cycle >= DAY_LEN;
 // 0 = full day, 1 = full night, with a 6s dusk/dawn fade
@@ -798,10 +804,105 @@ function beaverTargets() {
 
 function biteBeaver(w, t) {
   w.biteCd = WOLF_BITE_CD; w.bite = 1; w.lungeT = 0;
-  if (t === player) { hurtPlayer(WOLF_DMG); return; }
-  t.hp -= WOLF_DMG;
-  floatText(t.x, t.y - 26, '-' + WOLF_DMG, '#ff5a4a', 14);
+  hurtBeaver(t, WOLF_DMG);
+}
+function hurtBeaver(t, amt) {
+  if (t === player) { hurtPlayer(amt); return; }
+  t.hp -= amt;
+  floatText(t.x, t.y - 26, '-' + amt, '#ff5a4a', 14);
   if (t.hp <= 0) { t.hp = 0; t.down = true; t.target = null; floatText(t.x, t.y - 44, (t.job === 'warrior' ? 'warrior' : 'worker') + ' KO! retreating', '#ff8a6b', 13); }
+}
+
+// ---------- eagles ----------
+// Territories sit on a coarse grid (one possible eagle per 20×20 cells), none near the home dam,
+// getting more common the farther out you go.
+function eagleTerritory(kx, ky) {
+  const cx = kx * EAGLE_CHUNK + 3 + Math.floor(hash(kx, ky, 71) * (EAGLE_CHUNK - 6));
+  const cy = ky * EAGLE_CHUNK + 3 + Math.floor(hash(kx, ky, 72) * (EAGLE_CHUNK - 6));
+  const d = Math.hypot(cx, cy);
+  if (d < 22) return null;
+  const chance = Math.min(0.6, 0.2 + (d - 22) / 150 * 0.4);
+  if (hash(kx, ky, 70) > chance) return null;
+  return { key: kx + ',' + ky, x: (cx + 0.5) * CELL, y: (cy + 0.5) * CELL };
+}
+let eagleScanT = 0;
+function updateEagles(dt) {
+  // keep the eagles of nearby territories alive; forget far ones
+  eagleScanT -= dt;
+  if (eagleScanT <= 0) {
+    eagleScanT = 1;
+    const pkx = Math.floor(player.x / CELL / EAGLE_CHUNK), pky = Math.floor(player.y / CELL / EAGLE_CHUNK);
+    for (let ky = pky - 1; ky <= pky + 1; ky++) for (let kx = pkx - 1; kx <= pkx + 1; kx++) {
+      const t = eagleTerritory(kx, ky);
+      if (!t || eagles.some(e => e.key === t.key)) continue;
+      if (deadEagles.has(t.key) && now - deadEagles.get(t.key) < EAGLE_RESPAWN) continue;
+      if (allDams().some(d => Math.hypot(d.x - t.x, d.y - t.y) < d.r + 260)) continue; // dams scare them off
+      const a = Math.random() * 7;
+      eagles.push({ key: t.key, hx: t.x, hy: t.y, x: t.x + Math.cos(a) * 150, y: t.y + Math.sin(a) * 150, ang: a, a: 0, alt: 1,
+        st: 'circle', target: null, cd: 0, hp: EAGLE_HP, hurt: 0, t: 0, vx: 0, vy: 0, flap: Math.random() * 7 });
+    }
+    for (let i = eagles.length - 1; i >= 0; i--) if (Math.hypot(eagles[i].hx - player.x, eagles[i].hy - player.y) > 2600) eagles.splice(i, 1);
+  }
+  const targets = beaverTargets();
+  for (const e of eagles) {
+    e.hurt = Math.max(0, e.hurt - dt); e.flap += dt; e.t += dt;
+    let gx, gy, sp = 170;
+    if (e.target && (!targets.includes(e.target) || Math.hypot(e.target.x - e.hx, e.target.y - e.hy) > EAGLE_LEASH)) { e.target = null; e.st = 'circle'; }
+    if (e.st === 'circle') {
+      e.ang += dt * 0.55;
+      gx = e.hx + Math.cos(e.ang) * 150; gy = e.hy + Math.sin(e.ang) * 150;
+      e.alt = Math.min(1, e.alt + dt);
+      let best = EAGLE_AGGRO;
+      for (const t of targets) { const d = Math.hypot(t.x - e.x, t.y - e.y); if (d < best) { best = d; e.target = t; } }
+      if (e.target) { e.st = 'hunt'; e.cd = 0.7; floatText(e.x, e.y - 90, 'SKREEE!', '#ffe08a', 18); }
+    } else if (e.st === 'hunt') {
+      // hover around the prey, then dive
+      const T = e.target, ha = Math.atan2(e.y - T.y, e.x - T.x) + dt * 1.2;
+      gx = T.x + Math.cos(ha) * 130; gy = T.y + Math.sin(ha) * 130; sp = 230;
+      e.alt = Math.min(1, e.alt + dt * 1.5);
+      e.cd -= dt;
+      if (e.cd <= 0) { e.st = 'dive'; e.t = 0; }
+    } else if (e.st === 'dive') {
+      const T = e.target, d = Math.hypot(T.x - e.x, T.y - e.y);
+      gx = T.x; gy = T.y; sp = 430;
+      e.alt = Math.min(1, d / 140);
+      if (d < 24) {
+        hurtBeaver(T, EAGLE_DMG);
+        shake = Math.max(shake, 6);
+        e.st = 'perch'; e.t = 0; e.vx *= 0.1; e.vy *= 0.1; // lands on its prey for a moment
+
+      } else if (e.t > 1.4) { e.st = 'climb'; e.t = 0; }
+    }
+    if (e.st === 'perch') {
+      gx = e.x; gy = e.y; sp = 0; e.alt = 0;
+      if (e.t > 0.7) { e.st = 'climb'; e.t = 0; }
+    }
+    if (e.st === 'climb') {
+      // swoop on through and back up: low and spearable for a moment
+      gx = e.x + Math.cos(e.a) * 200; gy = e.y + Math.sin(e.a) * 200; sp = 260;
+      e.alt = Math.min(1, e.t / 1.1);
+      if (e.t > 1.1) { e.st = e.target ? 'hunt' : 'circle'; e.cd = 2 + Math.random() * 0.8; }
+    }
+    const dx = gx - e.x, dy = gy - e.y, d = Math.hypot(dx, dy) || 1;
+    const turn = e.st === 'dive' ? 9 : 3;
+    e.vx += (dx / d * sp - e.vx) * Math.min(1, dt * turn);
+    e.vy += (dy / d * sp - e.vy) * Math.min(1, dt * turn);
+    e.x += e.vx * dt; e.y += e.vy * dt;
+    if (Math.hypot(e.vx, e.vy) > 5) e.a = Math.atan2(e.vy, e.vx);
+    pushOutOfZones(e, 20);
+  }
+}
+function hitEagle(e, amt, from) {
+  e.hp -= amt; e.hurt = 0.18;
+  floatText(e.x, e.y - 30, '-' + fmt(amt), '#ffd0a0', 14);
+  for (let i = 0; i < 4; i++) chip(e.x, e.y - 10, i % 2 ? '#5a3b1f' : '#f2eee0');
+  if (e.st !== 'climb') { e.st = 'climb'; e.t = 0.4; }
+  if (e.hp > 0) return;
+  eagles.splice(eagles.indexOf(e), 1);
+  deadEagles.set(e.key, now);
+  for (let i = 0; i < 18; i++) chip(e.x + (Math.random() - .5) * 40, e.y - Math.random() * 20, i % 3 ? '#5a3b1f' : '#f2eee0');
+  floatText(e.x, e.y - 50, '🦅 EAGLE DOWN!', '#ffe08a', 22);
+  shake = Math.max(shake, 6);
 }
 
 function hitWolf(w, amt, from) {
@@ -827,9 +928,22 @@ function warriorAI(b, dt) {
     const d = Math.hypot(w.x - b.x, w.y - b.y);
     if (d < best && (d < 300 || Math.hypot(w.x - player.x, w.y - player.y) < 600)) { best = d; foe = w; }
   }
+  if (!foe) {
+    best = 380;
+    for (const e of eagles) {
+      if (e.st === 'circle') continue;
+      const d = Math.hypot(e.x - b.x, e.y - b.y);
+      if (d < best) { best = d; foe = e; kind = 'eagle'; }
+    }
+  }
   if (!foe) { best = 240; for (const w of wasps) { const d = Math.hypot(w.x - b.x, w.y - b.y); if (d < best) { best = d; foe = w; kind = 'wasp'; } } }
   let tx, ty, reach;
-  if (foe) { tx = foe.x; ty = foe.y; reach = kind === 'wolf' ? 40 : 30; }
+  if (foe) { tx = foe.x; ty = foe.y; reach = kind === 'wasp' ? 30 : 40; }
+  // an eagle up high can't be reached: guard whoever it's hunting, so we're there when it swoops
+  if (kind === 'eagle' && foe.alt >= 0.5 && foe.target) {
+    const ga = buddies.indexOf(b) * 2.1;
+    tx = foe.target.x + Math.cos(ga) * 22; ty = foe.target.y + Math.sin(ga) * 22; reach = 8;
+  }
   else {
     const idx = buddies.indexOf(b), ang = player.a + Math.PI + ((idx % 5) - 2) * 0.55;
     tx = player.x + Math.cos(ang) * 64; ty = player.y + Math.sin(ang) * 64; reach = 14;
@@ -841,9 +955,12 @@ function warriorAI(b, dt) {
     const fromP = Math.hypot(b.x - player.x, b.y - player.y);
     const s = Math.min(d / dt, spd * (fromP > 350 ? 1.6 : 1) * swim(b.x, b.y));
     b.x += dx / d * s * dt; b.y += dy / d * s * dt; b.moving = true; b.walk += dt * s * 0.08; cliffPush(b, 12);
-  } else if (foe && b.jabCd <= 0) {
+  }
+  const fd = foe ? Math.hypot(foe.x - b.x, foe.y - b.y) : Infinity;
+  if (foe && b.jabCd <= 0 && fd < (kind === 'wasp' ? 32 : 46) && (kind !== 'eagle' || foe.alt < 0.5)) { // eagles: only when they swoop low
     b.jabCd = JAB_CD; b.jab = 1;
-    if (kind === 'wasp') { wasps.splice(wasps.indexOf(foe), 1); floatText(foe.x, foe.y - 10, 'splat!', '#ffe14d', 13); }
+    if (kind === 'eagle') hitEagle(foe, spearDmg(state.lv.spear), b);
+    else if (kind === 'wasp') { wasps.splice(wasps.indexOf(foe), 1); floatText(foe.x, foe.y - 10, 'splat!', '#ffe14d', 13); }
     else hitWolf(foe, spearDmg(state.lv.spear), b);
   }
   if (Math.hypot(b.x - player.x, b.y - player.y) > 800) { b.x = player.x + (Math.random() - .5) * 160; b.y = player.y + (Math.random() - .5) * 160; }
@@ -1165,6 +1282,7 @@ function update(dt) {
 
   updateCycle(dt);
   updateWolves(dt);
+  updateEagles(dt);
   updateMate(dt);
   updateDigging();
   updateLeavers(dt);
@@ -1357,6 +1475,41 @@ function drawWolfEyes(w, alpha) {
     ctx.beginPath(); ctx.arc(ex, ey, 2, 0, 7); ctx.fill();
     ctx.fillStyle = `rgba(255,230,80,${alpha * 0.25})`;
     ctx.beginPath(); ctx.arc(ex, ey, 5, 0, 7); ctx.fill();
+  }
+}
+
+function drawEagle(e) {
+  const lift = e.alt * 70, sc = 0.9 + e.alt * 0.3;
+  ctx.save();
+  ctx.translate(e.x, e.y - lift);
+  ctx.rotate(e.a); ctx.scale(sc, sc);
+  // wings: wide and slow when soaring, flapping when hunting, tucked in a dive
+  const tuck = e.st === 'dive' ? 0.45 : 1;
+  const flap = e.st === 'circle' ? Math.sin(e.flap * 1.5) * 0.12 : Math.sin(e.flap * 11) * 0.35;
+  const body = e.hurt > 0 ? '#e8e0d0' : '#5a3b1f';
+  for (const side of [-1, 1]) {
+    const span = 34 * tuck * (1 + flap * side * 0);
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.moveTo(6, 0); ctx.lineTo(-2, side * span * (1 - flap)); ctx.lineTo(-12, side * span * 0.95 * (1 - flap));
+    ctx.lineTo(-10, side * 6); ctx.closePath(); ctx.fill();
+    // dark flight feathers
+    ctx.fillStyle = '#3a2410';
+    ctx.beginPath(); ctx.moveTo(-2, side * span * (1 - flap)); ctx.lineTo(-12, side * span * 0.95 * (1 - flap)); ctx.lineTo(-8, side * span * 0.6 * (1 - flap)); ctx.closePath(); ctx.fill();
+  }
+  // tail
+  ctx.fillStyle = '#f2eee0';
+  ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(-24, -7); ctx.lineTo(-24, 7); ctx.closePath(); ctx.fill();
+  // body
+  ctx.fillStyle = body; ctx.beginPath(); ctx.ellipse(-2, 0, 13, 6.5, 0, 0, 7); ctx.fill();
+  // white head + hooked yellow beak
+  ctx.fillStyle = '#f7f4ea'; ctx.beginPath(); ctx.arc(11, 0, 5.5, 0, 7); ctx.fill();
+  ctx.fillStyle = '#f2c230'; ctx.beginPath(); ctx.moveTo(15, -2.5); ctx.lineTo(22, 0.5); ctx.lineTo(15, 2.5); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#111'; ctx.beginPath(); ctx.arc(13, -2.2, 1.1, 0, 7); ctx.arc(13, 2.2, 1.1, 0, 7); ctx.fill();
+  ctx.restore();
+  if (e.hp < EAGLE_HP) {
+    ctx.fillStyle = '#0008'; ctx.fillRect(e.x - 18, e.y - lift - 38, 36, 4);
+    ctx.fillStyle = '#ffb347'; ctx.fillRect(e.x - 18, e.y - lift - 38, 36 * Math.max(0, e.hp) / EAGLE_HP, 4);
   }
 }
 
@@ -1648,6 +1801,10 @@ function draw() {
     }
   } });
   for (const w of wasps) sprites.push({ y: w.y + 30, f: () => drawWasp(w) });
+  for (const e of eagles) {
+    const sh = 0.35 - e.alt * 0.2, sw = 22 + e.alt * 10;
+    ctx.fillStyle = `rgba(0,0,0,${sh})`; ctx.beginPath(); ctx.ellipse(e.x, e.y, sw, sw * 0.35, 0, 0, 7); ctx.fill();
+  }
   player.logs = state.carry <= 0 ? 0 : Math.max(1, Math.ceil(Math.min(1, state.carry / cap()) * 6));
   const hurtFlash = now - hurtT < 0.15 ? '#d0453a' : null;
   const blink = now < invulnUntil && Math.floor(now * 12) % 2 === 0;
@@ -1655,6 +1812,7 @@ function draw() {
   sprites.sort((a, b) => a.y - b.y);
   for (const s of sprites) s.f();
 
+  for (const e of eagles) drawEagle(e);
   for (const p of parts) {
     ctx.globalAlpha = 1 - p.t / p.life;
     ctx.fillStyle = p.c; ctx.fillRect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s);
@@ -1770,6 +1928,7 @@ function drawNight(camX, camY) {
     dctx.fillStyle = g; dctx.beginPath(); dctx.arc(x, y, r, 0, 7); dctx.fill();
   };
   light(player.x, player.y, 210);
+  for (const e of eagles) if (e.st !== 'circle') light(e.x, e.y - e.alt * 70, 60);
   for (const b of buddies) light(b.x, b.y, b.job === 'warrior' ? 110 : 80);
   if (state.mate && state.mate.st !== 'wild') light(state.mate.x, state.mate.y, 80);
   for (const d of allDams()) light(d.x, d.y, d.r + 60);
@@ -1850,5 +2009,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone };
+window.__beaver = { eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone };
 })();
