@@ -9,19 +9,22 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: #2d5a27; font-family: "Trebuchet MS", system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
   canvas { display: block; touch-action: none; }
   #hud { position: fixed; top: 12px; left: 12px; color: #fff8e6; text-shadow: 0 2px 0 #3b2412, 0 0 6px #0008; pointer-events: none; }
-  #wood { font-size: 40px; font-weight: 900; letter-spacing: 1px; }
-  #clock { display: inline-block; margin: 4px 0 2px; padding: 2px 10px; border-radius: 12px; background: #ffe9a866; font-size: 15px; font-weight: 800; }
-  #clock.dusk { background: #ff9a5a88; animation: pulse 0.8s infinite alternate; }
-  #clock.night { background: #1b2a6b99; color: #dfe6ff; }
-  @keyframes pulse { to { transform: scale(1.06); } }
-  #carry, #hp { margin: 4px 0 2px; width: 220px; }
-  #hpTxt { font-size: 16px; font-weight: 800; }
-  #hpBar { height: 10px; background: #0006; border: 2px solid #3b2412; border-radius: 6px; overflow: hidden; margin-top: 3px; }
-  #hpFill { height: 100%; width: 100%; background: #ff6b8a; transition: width .15s; }
-  #carryTxt { font-size: 16px; font-weight: 800; }
-  #carryBar { height: 10px; background: #0006; border: 2px solid #3b2412; border-radius: 6px; overflow: hidden; margin-top: 3px; }
-  #carryFill { height: 100%; width: 0; background: #9be35a; transition: width .15s; }
-  #stats { font-size: 14px; opacity: .9; margin-top: 2px; line-height: 1.4; }
+  #top { display: flex; align-items: center; gap: 8px; }
+  #ring { width: 46px; height: 46px; flex: none; filter: drop-shadow(0 2px 0 #3b2412); }
+  #ring .bg { fill: #0005; stroke: #0006; stroke-width: 6; }
+  #ring .arc { fill: none; stroke-width: 6; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; transition: stroke .6s; }
+  #ring text { font-size: 18px; text-anchor: middle; dominant-baseline: central; }
+  #ring.dusk { animation: pulse .7s infinite alternate; }
+  @keyframes pulse { to { transform: scale(1.1); } }
+  #wood { font-size: 34px; font-weight: 900; letter-spacing: 1px; line-height: 1; }
+  #trees { font-size: 14px; font-weight: 800; opacity: .95; margin-top: 2px; }
+  .bar { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 13px; }
+  .bar:first-of-type { margin-top: 7px; }
+  .track { width: 150px; height: 9px; background: #0006; border: 2px solid #3b2412; border-radius: 6px; overflow: hidden; }
+  .fill { height: 100%; width: 0; transition: width .15s, background .3s; }
+  #hpFill { background: #ff6b8a; width: 100%; }
+  #carryFill { background: #9be35a; }
+  #carry.full .track { animation: pulse .5s infinite alternate; transform-origin: left center; }
   #panel { position: fixed; top: 12px; right: 12px; width: 250px; background: #5b3a1ecc; border: 3px solid #3b2412; border-radius: 14px; padding: 10px; color: #fff3dc; box-shadow: 0 6px 0 #2a180b; }
   #panel h2 { margin: 0 0 8px; cursor: pointer; padding-right: 22px; font-size: 16px; text-transform: uppercase; letter-spacing: 2px; text-align: center; color: #ffd98a; }
   .up { width: 100%; display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 6px; text-align: left; margin-bottom: 6px; padding: 6px 8px; border: 2px solid #3b2412; border-radius: 10px; background: #8a5a2e; color: #fff3dc; font: inherit; cursor: pointer; box-shadow: 0 3px 0 #3b2412; }
@@ -43,18 +46,20 @@
   #panel.hidden h2 { margin-bottom: 0; }
   @media (max-width: 700px) {
     #panel { top: auto; bottom: 8px; right: 8px; left: 8px; width: auto; max-height: 40vh; overflow-y: auto; }
-    #wood { font-size: 30px; }
+    #wood { font-size: 28px; }
+    #ring { width: 40px; height: 40px; }
   }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
 <div id="hud">
-  <div id="wood">🪵 0</div>
-  <div id="clock"></div>
-  <div id="hp" class="bar"><div id="hpTxt"></div><div id="hpBar"><div id="hpFill"></div></div></div>
-  <div id="carry"><div id="carryTxt"></div><div id="carryBar"><div id="carryFill"></div></div></div>
-  <div id="stats"></div>
+  <div id="top">
+    <svg id="ring" viewBox="0 0 46 46"><circle class="bg" cx="23" cy="23" r="19"/><circle class="arc" id="ringArc" cx="23" cy="23" r="19"/><text id="ringIc" x="23" y="24">☀️</text></svg>
+    <div><div id="wood">🪵 0</div><div id="trees">🌲 0</div></div>
+  </div>
+  <div class="bar" id="hp" title="Health"><span>❤️</span><div class="track"><div class="fill" id="hpFill"></div></div></div>
+  <div class="bar" id="carry" title="Carrying"><span>🎒</span><div class="track"><div class="fill" id="carryFill"></div></div></div>
 </div>
 <div id="panel">
   <button id="toggle" title="Collapse / expand">▾</button>
@@ -62,6 +67,6 @@
   <div id="ups"></div>
 </div>
 <div id="help"><span class="desk">WASD / arrows to waddle · walk into trees to chomp · haul wood back to the dam · 🐝 avoid wasp nests · 🐺 hide at the dam at night · 1–7 to buy · U to toggle upgrades</span><span class="mob">Hold &amp; drag anywhere to steer · walk into trees to chomp · haul wood to the dam · avoid wasps · hide at the dam at night</span></div>
-<script src="game.js?v=1797095839"></script>
+<script src="game.js?v=1797096141"></script>
 </body>
 </html>

@@ -270,6 +270,10 @@ function buy(u) {
   }
   refreshUI();
 }
+const $ = id => document.getElementById(id);
+const $wood = $('wood'), $trees = $('trees'), $ring = $('ring'), $ringArc = $('ringArc'), $ringIc = $('ringIc');
+const $hpFill = $('hpFill'), $carryFill = $('carryFill'), $carry = $('carry');
+const RING_C = 2 * Math.PI * 19;
 function refreshUI() {
   UPS.forEach((u, i) => {
     const b = btns[i], l = state.lv[u.id], maxed = l >= u.max, c = cost(u, l);
@@ -278,27 +282,24 @@ function refreshUI() {
     b.querySelector('.cost').textContent = maxed ? '—' : '🪵' + fmt(c);
     b.disabled = maxed || state.wood < c;
   });
-  document.getElementById('wood').textContent = '🪵 ' + fmt(Math.floor(state.wood));
+  $wood.textContent = '🪵 ' + fmt(Math.floor(state.wood));
+  $trees.textContent = '🌲 ' + state.felledCount.toLocaleString();
+  // day/night ring drains through the current phase
   const night = isNight();
-  const left = Math.ceil(night ? CYCLE - state.cycle : DAY_LEN - state.cycle);
-  const mmss = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-  const clk = document.getElementById('clock');
-  clk.textContent = night ? `🌙 Night — dawn in ${mmss}` + (wolves.length ? `  🐺×${wolves.length}` : '') : `☀️ Day — night in ${mmss}`;
-  clk.className = night ? 'night' : left <= 10 ? 'dusk' : '';
+  const phaseLeft = night ? CYCLE - state.cycle : DAY_LEN - state.cycle;
+  const frac = phaseLeft / (night ? NIGHT_LEN : DAY_LEN);
+  $ringArc.style.strokeDasharray = `${RING_C * frac} ${RING_C}`;
+  $ringArc.style.stroke = night ? '#5b5bd6' : '#ffd23f';
+  $ringIc.textContent = night ? '🌙' : '☀️';
+  $ring.classList.toggle('dusk', !night && phaseLeft <= 10);
+  $ring.setAttribute('aria-label', night ? `Night, ${Math.ceil(phaseLeft)}s to dawn` : `Day, ${Math.ceil(phaseLeft)}s to night`);
   const hpF = Math.max(0, player.hp) / MAX_HP;
-  document.getElementById('hpTxt').textContent = `❤️ ${Math.ceil(Math.max(0, player.hp))} / ${MAX_HP}` + (wasps.length ? `   🐝×${wasps.length}` : '');
-  document.getElementById('hpFill').style.width = (hpF * 100) + '%';
-  document.getElementById('hpFill').style.background = hpF > 0.5 ? '#ff6b8a' : hpF > 0.25 ? '#ff8a3d' : '#ff3d3d';
-  const c = cap(), f = Math.min(1, state.carry / c);
-  const slowPct = Math.round((1 - weightMult()) * 100);
-  document.getElementById('carryTxt').textContent = `🎒 ${fmt(state.carry)} / ${fmt(c)}${slowPct > 0 ? `  🐢 -${slowPct}%` : ''}${f >= 1 ? '  FULL — go to the dam!' : ''}`;
-  document.getElementById('carryFill').style.width = (f * 100) + '%';
-  document.getElementById('carryFill').style.background = f >= 1 ? '#ff6b3d' : f > 0.75 ? '#ffd23f' : '#9be35a';
-  const distM = Math.round(Math.hypot(player.x, player.y) / CELL * 3);
-  document.getElementById('stats').innerHTML =
-    `${fmt(state.felledCount)} trees felled · chomping ${fmt(woodRate)}/s<br>` +
-    (buddies.length ? `Buddies: ${state.buddyMode === 'sleep' ? '💤 sleeping' : '🪓 working'} · ` : '') +
-    `Dam lvl ${state.lv.dam} (×${damMult(state.lv.dam).toFixed(2)} wood) · ${fmt(distM)}m from dam`;
+  $hpFill.style.width = (hpF * 100) + '%';
+  $hpFill.style.background = hpF > 0.5 ? '#ff6b8a' : hpF > 0.25 ? '#ff8a3d' : '#ff3d3d';
+  const f = Math.min(1, state.carry / cap());
+  $carryFill.style.width = (f * 100) + '%';
+  $carryFill.style.background = f >= 1 ? '#ff6b3d' : f > 0.75 ? '#ffd23f' : '#9be35a';
+  $carry.classList.toggle('full', f >= 1);
 }
 function fmt(n) {
   n = Math.floor(n);
@@ -850,19 +851,24 @@ function drawBeaver(b, scale, tint) {
   ctx.restore();
 }
 
+// Camera zoom (< 1 = zoomed out). The world viewport is the screen size divided by ZOOM.
+const ZOOM = 0.82;
+const VW = () => W / ZOOM, VH = () => H / ZOOM;
+
 function draw() {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const sx = (Math.random() - .5) * shake, sy = (Math.random() - .5) * shake;
-  const camX = player.x - W / 2 + sx, camY = player.y - H / 2 + sy;
+  const camX = player.x - VW() / 2 + sx, camY = player.y - VH() / 2 + sy;
   const distFade = Math.min(1, Math.hypot(player.x, player.y) / (CELL * 140));
   // ground gets darker the deeper you go
   const g = Math.round(122 - distFade * 50), r = Math.round(170 - distFade * 80);
   ctx.fillStyle = `rgb(${Math.round(110 - distFade * 50)},${r},${g - 40})`;
   ctx.fillRect(0, 0, W, H);
+  ctx.scale(ZOOM, ZOOM);
   ctx.translate(-camX, -camY);
 
-  const c0x = Math.floor(camX / CELL) - 2, c1x = Math.floor((camX + W) / CELL) + 2;
-  const c0y = Math.floor(camY / CELL) - 2, c1y = Math.floor((camY + H) / CELL) + 3;
+  const c0x = Math.floor(camX / CELL) - 2, c1x = Math.floor((camX + VW()) / CELL) + 2;
+  const c0y = Math.floor(camY / CELL) - 2, c1y = Math.floor((camY + VH()) / CELL) + 3;
 
   // ground patches
   for (let cy = c0y; cy <= c1y; cy++) for (let cx = c0x; cx <= c1x; cx++) {
@@ -985,7 +991,7 @@ function draw() {
   // arrow to dam when far away
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const dx = 0.5 * CELL - player.x, dy = 0.5 * CELL - player.y, dd = Math.hypot(dx, dy);
-  if (Math.abs(dx) > W / 2 || Math.abs(dy) > H / 2) {
+  if (Math.abs(dx) > VW() / 2 || Math.abs(dy) > VH() / 2) {
     const a = Math.atan2(dy, dx);
     const pulse = isFull() ? 1 + Math.sin(now * 8) * 0.25 : 1;
     const ax = W / 2 + Math.cos(a) * Math.min(W / 2 - 40, H / 2 - 40) * 1.0;
@@ -1018,7 +1024,7 @@ function setBuddyMode(mode) {
 }
 function iconAt(sx, sy) {
   if (!buddies.length) return null;
-  const wx = sx + player.x - W / 2, wy = sy + player.y - H / 2;
+  const wx = sx / ZOOM + player.x - VW() / 2, wy = sy / ZOOM + player.y - VH() / 2;
   return buddyIcons().find(ic => Math.hypot(wx - ic.x, wy - ic.y) < ICON_R + 6) || null;
 }
 function drawBuddyIcons() {
@@ -1055,7 +1061,8 @@ function drawNight(camX, camY) {
   dctx.fillRect(0, 0, W, H);
   dctx.globalCompositeOperation = 'destination-out';
   const light = (wx, wy, r) => {
-    const x = wx - camX, y = wy - camY;
+    const x = (wx - camX) * ZOOM, y = (wy - camY) * ZOOM;
+    r *= ZOOM;
     if (x < -r || y < -r || x > W + r || y > H + r) return;
     const g = dctx.createRadialGradient(x, y, r * 0.25, x, y, r);
     g.addColorStop(0, 'rgba(0,0,0,0.95)'); g.addColorStop(1, 'rgba(0,0,0,0)');
