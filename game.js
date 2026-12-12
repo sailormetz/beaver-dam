@@ -468,7 +468,8 @@ const state = {
   lv: { teeth: 0, carry: 0, jaw: 0, speed: 0, spear: 0, kteeth: 0, kcarry: 0, timber: 0, dam: 0 },
   vown: { trucker: 0, harvester: 0 }, // vehicles built (crewed or parked)
   vlv: { trucker: 0, harvester: 0 },  // vehicle upgrade levels
-  gear: Array(10).fill(0), // warrior gear levels, one per GEAR item (0 = not found yet)
+  gear: Array(10).fill(0),
+  equip: { armor: -1, weapon: -1 }, // GEAR index worn in each slot (-1 = none) // warrior gear levels, one per GEAR item (0 = not found yet)
   fam: { idle: 0, worker: 0, warrior: 0, trucker: 0, harvester: 0 }, // kits by job (truckers in 4s, harvesters in 8s)
   mates: 0,      // females found so far (each one is farther out)
   females: [],   // [{ st: 'wild'|'follow'|'nest', x, y, t }]: several wild at once, up to FOLLOW_MAX following
@@ -502,20 +503,22 @@ const zombies = [];
 // Warrior gear: 10 treasures out in the wild, each farther than the last (marked ❓ on the map).
 // Opening one unlocks that gear at Lv1 for every warrior; upgrade it to Lv10 at any dam.
 const GEAR = [
-  { id: 'armor',  ic: '🛡️', nm: 'Bark Armor',    d: 42,  base: 150, ds: l => `Warriors take ${l * 5}% less damage` },
-  { id: 'sword',  ic: '⚔️', nm: 'Iron Sword',    d: 55,  base: 200, ds: l => `+${l * 3} damage per jab` },
-  { id: 'helm',   ic: '⛑️', nm: 'Acorn Helmet',  d: 68,  base: 220, ds: l => `+${l * 15} warrior HP` },
-  { id: 'boots',  ic: '👢', nm: 'Swift Boots',   d: 82,  base: 250, ds: l => `+${l * 6}% speed, jabs ${l * 4}% faster` },
-  { id: 'moss',   ic: '🌿', nm: 'Healing Moss',  d: 96,  base: 300, ds: l => `Warriors heal ${fmt(0.5 + 0.5 * l)} HP/s anywhere` },
-  { id: 'thorns', ic: '🌵', nm: 'Thorn Mail',    d: 110, base: 350, ds: l => `Biters take ${3 + 3 * l} back` },
-  { id: 'torch',  ic: '🔥', nm: 'Torch',         d: 125, base: 450, ds: l => `Jabs set foes on fire: ${2 * l}/s for 3s (zombies ×1.5)` },
-  { id: 'musket', ic: '🔫', nm: 'Beaver Musket', d: 140, base: 550, ds: l => `A ${6 + 4 * l}-dmg shot every 2.5s, hits eagles up high` },
-  { id: 'bombs',  ic: '💣', nm: 'Bomb Satchel',  d: 160, base: 650, ds: l => `Lob a bomb every 8s: ${10 + 5 * l} to every foe it lands near` },
-  { id: 'saber',  ic: '✨', nm: 'Glow Saber',    d: 185, base: 800, ds: l => `+${l * 3} dmg, each jab also slices 2 more foes in reach` },
+  { id: 'armor', slot: 'armor',  ic: '🛡️', nm: 'Bark Armor',    d: 42,  base: 150, ds: l => `Warriors take ${l * 5}% less damage` },
+  { id: 'sword', slot: 'weapon',  ic: '⚔️', nm: 'Iron Sword',    d: 55,  base: 200, ds: l => `+${l * 3} damage per jab` },
+  { id: 'helm', slot: 'armor',   ic: '⛑️', nm: 'Acorn Helmet',  d: 68,  base: 220, ds: l => `+${l * 15} warrior HP` },
+  { id: 'boots', slot: 'armor',  ic: '👢', nm: 'Swift Boots',   d: 82,  base: 250, ds: l => `+${l * 6}% speed, jabs ${l * 4}% faster` },
+  { id: 'moss', slot: 'armor',   ic: '🌿', nm: 'Moss Cloak',    d: 96,  base: 300, ds: l => `Warriors heal ${(0.5 + 0.5 * l).toFixed(1)} HP/s anywhere` },
+  { id: 'thorns', slot: 'armor', ic: '🌵', nm: 'Thorn Mail',    d: 110, base: 350, ds: l => `Biters take ${3 + 3 * l} back` },
+  { id: 'torch', slot: 'weapon',  ic: '🔥', nm: 'Torch',         d: 125, base: 450, ds: l => `Jabs set foes on fire: ${2 * l}/s for 3s (zombies ×1.5)` },
+  { id: 'musket', slot: 'weapon', ic: '🔫', nm: 'Beaver Musket', d: 140, base: 550, ds: l => `A ${6 + 4 * l}-dmg shot every 2.5s, hits eagles up high` },
+  { id: 'bombs', slot: 'weapon',  ic: '💣', nm: 'Bomb Satchel',  d: 160, base: 650, ds: l => `Lob a bomb every 8s: ${10 + 5 * l} to every foe it lands near` },
+  { id: 'saber', slot: 'weapon',  ic: '✨', nm: 'Glow Saber',    d: 185, base: 800, ds: l => `+${l * 3} dmg, each jab also slices 2 more foes in reach` },
 ];
 const GEAR_MAX = 10, GEAR_G = 1.55;
 const gearIx = Object.fromEntries(GEAR.map((g, i) => [g.id, i]));
-const gearLv = id => (state.gear && state.gear[gearIx[id]]) || 0;
+// Warriors wear one armor and wield one weapon at a time (state.equip); only those two take effect.
+const gearLv = id => { const i = gearIx[id]; return state.equip[GEAR[i].slot] === i ? state.gear[i] : 0; };
+const equippedSum = () => ['armor', 'weapon'].reduce((a, k) => a + (state.equip[k] >= 0 ? state.gear[state.equip[k]] : 0), 0);
 const gearCost = (g, l) => Math.ceil(g.base * Math.pow(GEAR_G, l - 1)); // l → l+1
 const jabDmg = () => spearDmg(state.lv.spear) + 3 * gearLv('sword') + 3 * gearLv('saber');
 // Eagles: always out, day and night. Each one owns a territory and circles over it; get too close
@@ -643,6 +646,7 @@ function load() {
     if (s.fam) Object.assign(state.fam, s.fam);
     if (Array.isArray(s.vh)) { const [a, b, c, d] = s.vh; state.vown.trucker = a | 0; state.vown.harvester = b | 0; state.vlv.trucker = Math.min(VEH_MAX, c | 0); state.vlv.harvester = Math.min(VEH_MAX, d | 0); }
     if (Array.isArray(s.g)) s.g.forEach((l, i) => { if (i < state.gear.length) state.gear[i] = Math.max(0, Math.min(GEAR_MAX, l | 0)); }); // warrior gear (saves before gear have none)
+    if (Array.isArray(s.eq)) { state.equip.armor = s.eq[0]; state.equip.weapon = s.eq[1]; }
     else if (state.lv.buddy) state.fam.worker = state.lv.buddy; // old saves: bought buddies become workers
     delete state.lv.buddy;
     state.mates = s.mates || 0;
@@ -661,7 +665,7 @@ function save() {
   const r = n => Math.round(n * 100) / 100;
   setCookie('db_save', encodeURIComponent(JSON.stringify({
     wood: r(state.wood), carry: r(state.carry), total: r(state.total), felledCount: state.felledCount,
-    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates, kv: 1, g: state.gear, vh: [state.vown.trucker, state.vown.harvester, state.vlv.trucker, state.vlv.harvester],
+    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates, kv: 1, g: state.gear, eq: [state.equip.armor, state.equip.weapon], vh: [state.vown.trucker, state.vown.harvester, state.vlv.trucker, state.vlv.harvester],
     fem: state.females.map(f => [['wild', 'follow', 'nest'].indexOf(f.st), Math.round(f.x), Math.round(f.y), Math.round(f.t || 0)]), px: Math.round(state.px), py: Math.round(state.py),
   })));
   if (buildDirty) {
@@ -781,7 +785,8 @@ function assignVehicle(kind, dir) {
 const keys = {};
 window.addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 'm' || (e.key === 'Escape' && mapOpen)) { setMap(!mapOpen); return; }
-  if (mapOpen) return;
+  if (e.key.toLowerCase() === 'g' || (e.key === 'Escape' && gearMenuOpen)) { setGearMenu(!gearMenuOpen); return; }
+  if (mapOpen || gearMenuOpen) return;
   keys[e.key.toLowerCase()] = true;
   const n = parseInt(e.key, 10);
   if (n >= 1 && n <= UPS.length) buy(UPS[n - 1]);
@@ -849,19 +854,59 @@ famEl.innerHTML = `<div class="famHead"><span>🦫 Family</span><b id="famCount"
   <div class="famNote" id="famNote"></div>`;
 famEl.querySelectorAll('button').forEach(b => { b.onclick = () => assign(b.dataset.j, +b.dataset.d); });
 upsEl.appendChild(famEl);
-// Warrior Gear section: one row per treasure; unknown until you open its chest out in the wild
-const gearEl = document.createElement('div');
-gearEl.className = 'fam gearBox';
-gearEl.innerHTML = `<div class="famHead"><span>⚔️ Warrior Gear</span><b id="gearCount"></b></div><div class="famHint">Find treasure chests out in the wild (❓ on the 🗺️ map). Each unlocks gear for all your warriors, up to Lv${GEAR_MAX}.</div>`;
-const gearBtns = GEAR.map((g, i) => {
-  const b = document.createElement('button');
-  b.className = 'up gear';
-  b.innerHTML = `<span class="ic"></span><span><div class="nm"></div><div class="ds"></div></span><span><div class="cost"></div></span>`;
-  b.onclick = () => buyGear(i);
-  gearEl.appendChild(b);
-  return b;
-});
+// Warrior Gear lives in its own menu (⚔️ button, or G): equip anywhere, upgrade at a dam.
+// The dam panel just links to it.
+const gearEl = document.createElement('button');
+gearEl.className = 'up gearLink';
+gearEl.innerHTML = `<span class="ic">⚔️</span><span><div class="nm">Warrior Gear</div><div class="ds" id="gearLinkDs"></div></span><span><div class="cost">Open ›</div><div class="key">[G]</div></span>`;
+gearEl.onclick = () => setGearMenu(true);
 upsEl.appendChild(gearEl);
+const gearMenuEl = document.getElementById('gearMenu'), gearListEl = document.getElementById('gearList');
+let gearMenuOpen = false;
+function setGearMenu(open) {
+  gearMenuOpen = open;
+  gearMenuEl.classList.toggle('hidden', !open);
+  if (open) {
+    if (typeof mapOpen !== 'undefined' && mapOpen) setMap(false);
+    document.getElementById('help').classList.add('hidden');
+    for (const k in keys) keys[k] = false;
+    renderGearMenu();
+  }
+  last = performance.now();
+}
+function equipGear(i) {
+  const g = GEAR[i];
+  if (!state.gear[i]) return;
+  state.equip[g.slot] = state.equip[g.slot] === i ? -1 : i; // tap the worn one again to take it off
+  renderGearMenu(); refreshUI(); save();
+}
+function renderGearMenu() {
+  if (!gearMenuOpen) return;
+  const safe = inSafeZone(player.x, player.y);
+  const slotBox = slot => {
+    const i = state.equip[slot], g = GEAR[i];
+    return `<div class="gSlot"><div class="gSlotT">${slot === 'armor' ? '🛡️ Armor' : '⚔️ Weapon'}</div>` +
+      (g ? `<div class="gSlotI">${g.ic}</div><div class="gSlotN">${g.nm} Lv${state.gear[i]}</div><div class="gSlotD">${g.ds(state.gear[i])}</div>` : `<div class="gSlotI">—</div><div class="gSlotN">Nothing ${slot === 'armor' ? 'worn' : 'equipped'}</div>`) + '</div>';
+  };
+  const card = i => {
+    const g = GEAR[i], l = state.gear[i];
+    if (!l) return `<div class="gCard unknown"><div class="gIc">❓</div><div class="gTx"><b>Unknown treasure</b><span>Somewhere ~${g.d} cells from home · look for ❓ on the 🗺️ map</span></div></div>`;
+    const on = state.equip[g.slot] === i, maxed = l >= GEAR_MAX, c = gearCost(g, l);
+    const upOk = !maxed && safe && state.wood >= c;
+    return `<div class="gCard${on ? ' on' : ''}"><div class="gIc">${g.ic}</div><div class="gTx"><b>${g.nm} <i>Lv${l}</i></b><span>${maxed ? g.ds(l) + ' · MAXED' : g.ds(l) + ' → ' + g.ds(l + 1)}</span></div>` +
+      `<div class="gBtns"><button data-eq="${i}" class="${on ? 'on' : ''}">${on ? '✓ Equipped' : 'Equip'}</button>` +
+      `<button data-up="${i}" ${upOk ? '' : 'disabled'}>${maxed ? 'Maxed' : `⬆ 🪵${fmt(c)}`}</button></div></div>`;
+  };
+  const list = slot => GEAR.map((g, i) => g.slot === slot ? card(i) : '').join('');
+  const found = state.gear.filter(l => l).length;
+  gearListEl.innerHTML = `<div class="gSlots">${slotBox('armor')}${slotBox('weapon')}</div>` +
+    `<div class="gNote">All your warriors wear the same loadout: one armor and one weapon. ${found}/${GEAR.length} treasures found. ${safe ? 'You\'re at a dam: upgrades available.' : '⬆ Upgrades only at a dam.'}</div>` +
+    `<h4>🛡️ Armor</h4>${list('armor')}<h4>⚔️ Weapons</h4>${list('weapon')}`;
+  gearListEl.querySelectorAll('[data-eq]').forEach(b => { b.onclick = () => equipGear(+b.dataset.eq); });
+  gearListEl.querySelectorAll('[data-up]').forEach(b => { b.onclick = () => { buyGear(+b.dataset.up); renderGearMenu(); }; });
+}
+document.getElementById('gearBtn').onclick = () => setGearMenu(true);
+document.getElementById('gearX').onclick = () => setGearMenu(false);
 // Vehicle upgrades: one track per kind, for whatever that vehicle does
 const VUP = [
   { kind: 'trucker', ic: '🚚', nm: 'Truck Upgrades', ds: l => `+${Math.round(truckBoost(l) * 100)}% carry per truck · ${Math.round(TRUCK_HP * (1 + 0.1 * l))} HP` },
@@ -912,17 +957,9 @@ function buyGear(i) {
   floatText(player.x, player.y - 50, `${g.ic} ${g.nm} Lv${state.gear[i]}!`, '#ffe08a', 18);
   refreshUI(); save();
 }
-function refreshGear(safeNow) {
-  $('gearCount').textContent = `${state.gear.filter(l => l).length} / ${GEAR.length} found`;
-  GEAR.forEach((g, i) => {
-    const b = gearBtns[i], l = state.gear[i], found = l > 0, maxed = l >= GEAR_MAX;
-    b.querySelector('.ic').textContent = found ? g.ic : '❓';
-    b.querySelector('.nm').innerHTML = found ? `${g.nm} <span class="lv">Lv${l}</span>` : 'Unknown treasure';
-    b.querySelector('.ds').textContent = !found ? `Somewhere ~${g.d} cells from home` : maxed ? `${g.ds(l)} · MAXED` : `${g.ds(l)} → ${g.ds(l + 1)}`;
-    b.querySelector('.cost').textContent = !found || maxed ? '—' : '🪵' + fmt(gearCost(g, l));
-    b.classList.toggle('unknown', !found);
-    b.disabled = !found || maxed || state.wood < gearCost(g, l) || !safeNow;
-  });
+function refreshGear() {
+  const nm = slot => state.equip[slot] >= 0 ? `${GEAR[state.equip[slot]].ic} Lv${state.gear[state.equip[slot]]}` : '—';
+  $('gearLinkDs').textContent = `Armor ${nm('armor')} · Weapon ${nm('weapon')} · ${state.gear.filter(l => l).length}/${GEAR.length} found`;
 }
 let lockNag = -9;
 delCookie('db_panel'); // old open/closed preference, no longer used
@@ -984,7 +1021,7 @@ function refreshUI() {
     b.querySelector('.cost').textContent = maxed ? '—' : '🪵' + fmt(c);
     b.disabled = maxed || state.wood < c || !safeNow;
   });
-  refreshGear(safeNow);
+  refreshGear();
   refreshVeh(safeNow);
   refreshBuild();
   $wood.textContent = '🪵 ' + fmt(Math.floor(state.wood));
@@ -1857,8 +1894,8 @@ function spawnZombie(x, y, extra) {
 }
 // a horde rises out of the ground off-screen, in one clump, and shambles toward you
 function spawnHorde() {
-  // bigger families and better-armed warriors draw bigger hordes (all gear Lv10 adds 25)
-  const n = Math.min(45, 6 + Math.floor(famSize() / 3) + Math.floor(state.gear.reduce((a, l) => a + l, 0) / 4));
+  // bigger families and better-armed warriors draw bigger hordes (Lv10 armor + Lv10 weapon adds 25)
+  const n = Math.min(45, 6 + Math.floor(famSize() / 3) + Math.floor(equippedSum() * 1.25));
   for (let tries = 0; tries < 20; tries++) {
     const a = Math.random() * Math.PI * 2, dist = 760 + Math.random() * 200;
     const cx = player.x + Math.cos(a) * dist, cy = player.y + Math.sin(a) * dist;
@@ -1963,6 +2000,14 @@ function placeChests() {
   });
 }
 placeChests();
+// saves from before slots: wear the best-levelled armor and weapon you've found; drop anything invalid
+for (const slot of ['armor', 'weapon']) {
+  const cur = state.equip[slot];
+  if (!(cur >= 0 && GEAR[cur] && GEAR[cur].slot === slot && state.gear[cur] > 0)) {
+    let best = -1; GEAR.forEach((g, i) => { if (g.slot === slot && state.gear[i] > 0 && (best < 0 || state.gear[i] > state.gear[best])) best = i; });
+    state.equip[slot] = best;
+  }
+}
 const chestOpen = c => state.gear[c.i] > 0;
 function updateChests() {
   for (const c of chests) {
@@ -1986,9 +2031,11 @@ function updateChests() {
 function openChest(c) {
   const g = GEAR[c.i];
   state.gear[c.i] = 1;
+  const slotFree = state.equip[g.slot] < 0;
+  if (slotFree) state.equip[g.slot] = c.i;
   for (let k = 0; k < 40; k++) { const a = Math.random() * 7, v = 60 + Math.random() * 200; parts.push({ x: c.x, y: c.y - 14, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 120, life: 0.9 + Math.random() * 0.6, t: 0, c: k % 3 ? '#ffd23f' : '#fff3a0', s: 3 + Math.random() * 3 }); }
   floatText(c.x, c.y - 70, `${g.ic} FOUND: ${g.nm.toUpperCase()}!`, '#ffd23f', 26);
-  floatText(c.x, c.y - 44, `${g.ds(1)} · upgrade it at a dam`, '#fff3dc', 15);
+  floatText(c.x, c.y - 44, slotFree ? `Equipped! ${g.ds(1)}` : `New ${g.slot}: equip it in the ⚔️ Gear menu`, '#fff3dc', 15);
   shake = Math.max(shake, 8);
   refreshUI(); save();
 }
@@ -3558,6 +3605,7 @@ function setMap(open) {
   if (open) {
     if (!document.getElementById('panel').classList.contains('hidden') && NARROW.matches) setPanel(true);
     document.getElementById('help').classList.add('hidden');
+    if (gearMenuOpen) setGearMenu(false);
     mapCx = player.x / CELL; mapCy = player.y / CELL; mapBufs = []; mapRender();
     for (const k in keys) keys[k] = false;
   }
@@ -3598,6 +3646,7 @@ let last = performance.now();
 function frame(t) {
   const dt = Math.min(0.05, (t - last) / 1000); last = t;
   if (mapOpen) { drawMap(); requestAnimationFrame(frame); return; } // the world waits while you read the map
+  if (gearMenuOpen) { requestAnimationFrame(frame); return; }        // and while you change gear
   update(dt);
   draw();
   drawJoystick();
@@ -3607,5 +3656,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { vehCost, vehHp, truckBoost, buyVehUp, VUP, campOver, campDebt: () => campDebt, foundCamp, razeCamp, zombies, spawnHorde, spawnZombie, chests, openChest, GEAR, gearLv, jabDmg, buyGear, setMap, mapCell, vehicles, assignVehicle, harvDmg, blasted, blasts, blastSpot, placeBlast, byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, activeTrucks, cap, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
+window.__beaver = { setGearMenu, equipGear, equippedSum, vehCost, vehHp, truckBoost, buyVehUp, VUP, campOver, campDebt: () => campDebt, foundCamp, razeCamp, zombies, spawnHorde, spawnZombie, chests, openChest, GEAR, gearLv, jabDmg, buyGear, setMap, mapCell, vehicles, assignVehicle, harvDmg, blasted, blasts, blastSpot, placeBlast, byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, activeTrucks, cap, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
 })();

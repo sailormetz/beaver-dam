@@ -60,7 +60,33 @@
   .up.gear .ic { font-size: 20px; }
   .up.gear.unknown { opacity: .7; }
   #helpBtn { position: fixed; right: 12px; bottom: 12px; width: 40px; height: 40px; border-radius: 50%; border: 2px solid #3b2412; background: #5b3a1ecc; color: #ffd98a; font: 900 20px Trebuchet MS, sans-serif; cursor: pointer; z-index: 6; box-shadow: 0 3px 0 #2a180b; }
-  body.panelOpen #helpBtn, body.panelOpen #mapBtn { display: none; }
+  body.panelOpen #helpBtn, body.panelOpen #mapBtn, body.panelOpen #gearBtn { display: none; }
+  #gearBtn { position: fixed; right: 10px; bottom: 116px; width: 48px; height: 48px; border-radius: 50%; border: 2px solid #3b2412; background: #5b3a1ecc; cursor: pointer; z-index: 6; box-shadow: 0 3px 0 #2a180b; font-size: 22px; padding: 0; }
+  #gearMenu { position: fixed; inset: 3vh 3vw; max-width: 560px; margin: 0 auto; z-index: 20; display: flex; flex-direction: column; background: #5b3a1ef2; border: 3px solid #3b2412; border-radius: 16px; box-shadow: 0 8px 0 #2a180b; color: #fff3dc; overflow: hidden; }
+  #gearMenu.hidden { display: none; }
+  #gearMenu .gCtl button { width: 42px; height: 42px; border-radius: 10px; border: 2px solid #3b2412; background: #8b5a2b; color: #fff3dc; font: 900 20px Trebuchet MS, sans-serif; cursor: pointer; }
+  .gTop { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 6px 14px; font-size: 16px; color: #ffd98a; }
+  #gearList { flex: 1; overflow-y: auto; padding: 4px 12px 14px; touch-action: pan-y; }
+  #gearList h4 { margin: 12px 0 6px; color: #ffd98a; font-size: 14px; letter-spacing: 1px; text-transform: uppercase; }
+  .gSlots { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .gSlot { background: #3b2412aa; border: 2px solid #ffd98a88; border-radius: 12px; padding: 8px; text-align: center; min-height: 112px; }
+  .gSlotT { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: #ffd98a; }
+  .gSlotI { font-size: 30px; line-height: 1.3; }
+  .gSlotN { font-weight: 900; font-size: 13px; }
+  .gSlotD { font-size: 11px; opacity: .85; }
+  .gNote { font-size: 12px; opacity: .85; margin: 8px 2px 0; }
+  .gCard { display: grid; grid-template-columns: 34px 1fr; gap: 4px 8px; align-items: center; background: #8b5a2b; border: 2px solid #3b2412; border-radius: 12px; padding: 8px; margin-bottom: 6px; }
+  .gCard.on { border-color: #ffd23f; box-shadow: 0 0 0 2px #ffd23f55; }
+  .gCard.unknown { opacity: .65; }
+  .gIc { font-size: 24px; text-align: center; }
+  .gTx b { display: block; font-size: 14px; }
+  .gTx b i { font-style: normal; color: #ffd98a; font-size: 12px; }
+  .gTx span { font-size: 11px; opacity: .9; }
+  .gBtns { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .gBtns button { height: 40px; border-radius: 9px; border: 2px solid #3b2412; background: #6b4220; color: #fff3dc; font: 900 14px Trebuchet MS, sans-serif; cursor: pointer; }
+  .gBtns button.on { background: #3f8f35; }
+  .gBtns button:disabled { opacity: .45; cursor: default; }
+  .up.gearLink { margin-top: 8px; }
   #mapBtn { position: fixed; right: 10px; bottom: 60px; width: 48px; height: 48px; border-radius: 50%; border: 2px solid #3b2412; background: #5b3a1ecc; cursor: pointer; z-index: 6; box-shadow: 0 3px 0 #2a180b; display: grid; place-items: center; padding: 0; }
   #map { position: fixed; inset: 3vh 3vw; z-index: 20; display: flex; flex-direction: column; background: #5b3a1ef2; border: 3px solid #3b2412; border-radius: 16px; box-shadow: 0 8px 0 #2a180b; color: #fff3dc; overflow: hidden; }
   #map.hidden { display: none; }
@@ -132,6 +158,11 @@
   <canvas id="mapCv"></canvas>
   <div id="mapKey"><span><i style="background:#2f7d44"></i>Trees</span><span><i style="background:#7eb25a"></i>Open ground</span><span><i style="background:#dcc28c"></i>Cleared by you</span><span><i style="background:#4a9fd8"></i>Water</span><span><i style="background:#8d8d92"></i>Cliffs</span><span>❓ Treasure</span></div>
 </div>
+<button id="gearBtn" aria-label="Warrior gear" title="Warrior Gear [G]">⚔️</button>
+<div id="gearMenu" class="hidden">
+  <div class="gTop"><b>⚔️ Warrior Gear</b><span class="gCtl"><button id="gearX" aria-label="Close gear">✕</button></span></div>
+  <div id="gearList"></div>
+</div>
 <button id="helpBtn" aria-label="How to play">?</button>
 <div id="help" class="hidden">
   <button id="helpX" aria-label="Close help">✕</button>
@@ -144,11 +175,11 @@
     <li>💕 find females (faint pink arrows), lead up to 3 home at once for kits</li>
     <li>🛠️ upgrades and family jobs: the button under a dam<span class="desk"> or U</span> (inside a dam ring)</li>
     <li>🔨 Build: dig canals, new dams, 🧨 blow up cliffs</li>
-    <li>🧟 zombie hordes rise at night: slow but tough. ❓ treasure chests far out hold warrior gear, guarded by zombies</li>
+    <li>🧟 zombie hordes rise at night: slow but tough. ❓ treasure chests far out hold warrior gear, guarded by zombies. Equip one armor and one weapon in the ⚔️ menu</li>
     <li>🗺️ the dam button above ? opens the map<span class="desk"> (or M)</span>: drag to pan, pinch<span class="desk"> or scroll</span> to zoom</li>
-    <li class="desk">Keys: Q/E/R/T worker/warrior/trucker/harvester · M map · B build · C canal · V dam · X demolition · 1–9 buy</li>
+    <li class="desk">Keys: Q/E/R/T worker/warrior/trucker/harvester · G gear · M map · B build · C canal · V dam · X demolition · 1–9 buy</li>
   </ul>
 </div>
-<script src="game.js?v=1797112944"></script>
+<script src="game.js?v=1797113078"></script>
 </body>
 </html>
