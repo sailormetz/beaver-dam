@@ -942,6 +942,8 @@ function hitWolf(w, amt, from) {
 }
 
 // Warriors: hunt wolves near the family, swat wasps, otherwise escort the player.
+// first follower slot of fan row r (rows hold 5, 7, 9, ...)
+const rowStart = r => r * 5 + r * (r - 1);
 function warriorAI(b, dt) {
   const spd = 175 * Math.pow(1.05, state.lv.speed);
   let foe = null, kind = 'wolf', best = 520;
@@ -959,6 +961,7 @@ function warriorAI(b, dt) {
     }
   }
   if (!foe) { best = 240; for (const w of wasps) { const d = Math.hypot(w.x - b.x, w.y - b.y); if (d < best) { best = d; foe = w; kind = 'wasp'; } } }
+  b.following = !foe;
   let tx, ty, reach;
   if (foe) { tx = foe.x; ty = foe.y; reach = kind === 'wasp' ? 30 : 40; }
   // an eagle up high can't be reached: guard whoever it's hunting, so we're there when it swoops
@@ -966,9 +969,15 @@ function warriorAI(b, dt) {
     const ga = buddies.indexOf(b) * 2.1;
     tx = foe.target.x + Math.cos(ga) * 22; ty = foe.target.y + Math.sin(ga) * 22; reach = 8;
   }
-  else {
-    const idx = buddies.indexOf(b), ang = player.a + Math.PI + ((idx % 5) - 2) * 0.55;
-    tx = player.x + Math.cos(ang) * 64; ty = player.y + Math.sin(ang) * 64; reach = 14;
+  else if (!foe) {
+    // escort: fan out in arcs behind the player, each row wider than the last, ~34px apart
+    const fol = buddies.filter(o => o.job === 'warrior' && !o.down && o.following);
+    let k = Math.max(0, fol.indexOf(b)), row = 0, cap = 5;
+    while (k >= cap) { k -= cap; row++; cap = 5 + row * 2; }
+    const inRow = Math.max(1, Math.min(cap, fol.length - rowStart(row)));
+    const rad = 64 + row * 36, step = 34 / rad;
+    const ang = player.a + Math.PI + (k - (inRow - 1) / 2) * step;
+    tx = player.x + Math.cos(ang) * rad; ty = player.y + Math.sin(ang) * rad; reach = 10;
   }
   const dx = tx - b.x, dy = ty - b.y, d = Math.hypot(dx, dy);
   b.moving = false;
