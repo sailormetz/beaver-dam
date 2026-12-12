@@ -342,8 +342,24 @@ const popCap = () => 2 + totalLv() * 6;
 // Linear on purpose: enemies don't scale, so exponential spears made warriors shred everything.
 // lv0 10 · lv5 25 · lv10 40 · lv25 85 (upgrade cost still grows ×1.9 a level)
 const spearDmg = l => 10 + 3 * l;
-// However many warriors crowd one foe, it takes at most one jab every FOE_GUARD seconds (~3 a second).
-const FOE_GUARD = 0.3;
+// Warriors surround a foe: RING_N evenly spaced slots in reach (RING_R out), extras wait on an outer
+// ring. FOE_GUARD caps jabs per foe to about one per slot per second, however many crowd in.
+const RING_N = 6, RING_R = 38, RING_OUT_R = 74, FOE_GUARD = 0.16;
+// Slot around `foe` for warrior b: attackers are ordered by where they stand around it, so nobody
+// has to cross through it, and spread evenly from a fixed base angle (so the ring doesn't spin).
+function ringSlot(b, foe) {
+  const ring = buddies.filter(o => o === b || (o.job === 'warrior' && !o.down && o.foe === foe && Math.hypot(o.x - foe.x, o.y - foe.y) < 220));
+  if (foe.ringBase === undefined) foe.ringBase = Math.atan2(b.y - foe.y, b.x - foe.x);
+  const rel = o => ((Math.atan2(o.y - foe.y, o.x - foe.x) - foe.ringBase) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+  // the closest RING_N get the inner ring; the rest queue outside
+  ring.sort((p, q) => Math.hypot(p.x - foe.x, p.y - foe.y) - Math.hypot(q.x - foe.x, q.y - foe.y));
+  const inner = ring.slice(0, RING_N), outer = ring.slice(RING_N);
+  const mine = inner.includes(b) ? inner : outer;
+  mine.sort((p, q) => rel(p) - rel(q));
+  const n = mine.length, i = mine.indexOf(b), R = mine === inner ? RING_R : RING_OUT_R;
+  const ang = foe.ringBase + (i + 0.5) * Math.PI * 2 / n;
+  return [foe.x + Math.cos(ang) * R, foe.y + Math.sin(ang) * R];
+}
 const carryCap = l => Math.round(15 * Math.pow(1.38, l));
 // Truckers: 4 kits drive one truck that follows you; every truck with you adds +200% of your pouch
 const TRUCK_KITS = 4, TRUCK_BOOST = 2, TRUCK_HP = 240;
@@ -1343,8 +1359,13 @@ function warriorAI(b, dt) {
   }
   if (!foe) { best = 240; for (const w of wasps) { const d = Math.hypot(w.x - b.x, w.y - b.y); if (d < best) { best = d; foe = w; kind = 'wasp'; } } }
   b.following = !foe;
+  b.foe = kind === 'wasp' ? null : foe;
   let tx, ty, reach;
-  if (foe) { tx = foe.x; ty = foe.y; reach = kind === 'wasp' ? 30 : 40; }
+  if (foe && kind === 'wasp') { tx = foe.x; ty = foe.y; reach = 30; }
+  else if (foe) { // close in on its own slot in a ring around the foe
+    if (Math.hypot(foe.x - b.x, foe.y - b.y) > 160) { tx = foe.x; ty = foe.y; reach = 40; }
+    else { [tx, ty] = ringSlot(b, foe); reach = 6; }
+  }
   // an eagle up high can't be reached: guard whoever it's hunting, so we're there when it swoops
   if (kind === 'eagle' && foe.alt >= 0.5 && foe.target) {
     const ga = buddies.indexOf(b) * 2.1;
@@ -1362,7 +1383,7 @@ function warriorAI(b, dt) {
   }
   const fromP = Math.hypot(b.x - player.x, b.y - player.y);
   kitWalk(b, tx, ty, spd * (fromP > 350 ? 1.6 : 1), dt, reach);
-  if (foe && !b.moving) b.a = Math.atan2(ty - b.y, tx - b.x);
+  if (foe && (!b.moving || Math.hypot(foe.x - b.x, foe.y - b.y) < 60)) b.a = Math.atan2(foe.y - b.y, foe.x - b.x);
   const fd = foe ? Math.hypot(foe.x - b.x, foe.y - b.y) : Infinity;
   if (foe && b.jabCd <= 0 && fd < (kind === 'wasp' ? 32 : 46) && (kind !== 'eagle' || foe.alt < 0.5) // eagles: only when they swoop low
       && (kind === 'wasp' || !(foe.guardT > now))) { // no gang-jabbing: one jab per FOE_GUARD per foe
