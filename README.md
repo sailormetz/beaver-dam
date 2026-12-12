@@ -5,6 +5,7 @@ A stupid, mindless 2D web game: you are a beaver chomping an infinite forest, ha
 Play: https://sailormetz.github.io/beaver-dam/
 
 - Desktop: WASD / arrows, 1-9 to buy upgrades, Q / E / R / T to make a kit a worker / warrior / a truck of 4 truckers / a harvester of 8, U to open the Family & Upgrades panel, B for the build menu (C toggles canal digging, V new dam, X demolition). Tap the little ? in the bottom-right corner for help.
+- 🗺️ **Map**: the round dam button above the ? (or M) opens a big overhead map: the river, your canals and ponds, every dam with its level, cliffs, and where the forest still stands versus where you've cleared it. Drag to pan, pinch (or scroll) or use −/+ to zoom, 🎯 to jump back to yourself. The game pauses while it's open.
 - Phone: hold & drag anywhere to steer
 - The fuller your pouch, the slower you waddle (up to -45% when full; Thicc Tail lowers that to a -30% floor).
 - Watch out for wasp nests (~2% of trees). Chomp one and a swarm chases you for 10s. You have 100 HP; each sting is 5. Heal at any dam. Faint and you just wake up at the nearest dam with everything you had.

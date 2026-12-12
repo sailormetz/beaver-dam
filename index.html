@@ -56,7 +56,16 @@
   .famHint { font-size: 10px; opacity: .6; margin-top: 5px; text-align: center; }
   .famNote { font-size: 11px; color: #ffcfe6; margin-top: 4px; line-height: 1.3; }
   #helpBtn { position: fixed; right: 12px; bottom: 12px; width: 40px; height: 40px; border-radius: 50%; border: 2px solid #3b2412; background: #5b3a1ecc; color: #ffd98a; font: 900 20px Trebuchet MS, sans-serif; cursor: pointer; z-index: 6; box-shadow: 0 3px 0 #2a180b; }
-  body.panelOpen #helpBtn { display: none; }
+  body.panelOpen #helpBtn, body.panelOpen #mapBtn { display: none; }
+  #mapBtn { position: fixed; right: 10px; bottom: 60px; width: 48px; height: 48px; border-radius: 50%; border: 2px solid #3b2412; background: #5b3a1ecc; cursor: pointer; z-index: 6; box-shadow: 0 3px 0 #2a180b; display: grid; place-items: center; padding: 0; }
+  #map { position: fixed; inset: 3vh 3vw; z-index: 20; display: flex; flex-direction: column; background: #5b3a1ef2; border: 3px solid #3b2412; border-radius: 16px; box-shadow: 0 8px 0 #2a180b; color: #fff3dc; overflow: hidden; }
+  #map.hidden { display: none; }
+  #mapTop { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 6px 14px; font-size: 16px; color: #ffd98a; letter-spacing: 1px; }
+  #mapCtl { display: flex; gap: 6px; }
+  #mapCtl button { width: 42px; height: 42px; border-radius: 10px; border: 2px solid #3b2412; background: #8b5a2b; color: #fff3dc; font: 900 20px Trebuchet MS, sans-serif; cursor: pointer; }
+  #mapCv { flex: 1; min-height: 0; width: 100%; background: #a9cf72; touch-action: none; cursor: grab; display: block; }
+  #mapKey { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 6px 12px 8px; font-size: 12px; }
+  #mapKey i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; border: 1px solid #0005; }
   #help { position: fixed; right: 12px; bottom: 62px; width: 320px; max-width: calc(100vw - 24px); max-height: calc(100vh - 90px); overflow-y: auto; background: #5b3a1ef2; border: 3px solid #3b2412; border-radius: 14px; padding: 10px 14px; color: #fff3dc; font-size: 13px; z-index: 7; box-shadow: 0 6px 0 #2a180b; }
   #help.hidden { display: none; }
   #help h3 { margin: 0 0 6px; color: #ffd98a; font-size: 15px; text-transform: uppercase; letter-spacing: 2px; }
@@ -110,6 +119,15 @@
   </div>
   <button id="buildBtn">🔨 Build <span class="key">[B]</span></button>
 </div>
+<button id="mapBtn" aria-label="Open map" title="Map [M]"><svg viewBox="0 0 32 32" width="28" height="28"><path d="M3 12 Q9 8 16 12 T29 12 V16 H3Z" fill="#7fc3ef"/><rect x="3" y="15" width="26" height="5" rx="2.5" fill="#9c6a3a" stroke="#3b2412" stroke-width="1.2"/><rect x="5" y="20" width="22" height="5" rx="2.5" fill="#8b5a2b" stroke="#3b2412" stroke-width="1.2"/><rect x="8" y="25" width="16" height="4.5" rx="2.2" fill="#9c6a3a" stroke="#3b2412" stroke-width="1.2"/><circle cx="28" cy="17.5" r="1.4" fill="#e1b77e"/><circle cx="26" cy="22.5" r="1.4" fill="#e1b77e"/></svg></button>
+<div id="map" class="hidden">
+  <div id="mapTop">
+    <b>🗺️ Map</b>
+    <span id="mapCtl"><button id="mapOut" aria-label="Zoom out">−</button><button id="mapIn" aria-label="Zoom in">+</button><button id="mapMe" aria-label="Center on me">🎯</button><button id="mapX" aria-label="Close map">✕</button></span>
+  </div>
+  <canvas id="mapCv"></canvas>
+  <div id="mapKey"><span><i style="background:#2f7d44"></i>Trees</span><span><i style="background:#7eb25a"></i>Open ground</span><span><i style="background:#dcc28c"></i>Cleared by you</span><span><i style="background:#4a9fd8"></i>Water</span><span><i style="background:#8d8d92"></i>Cliffs</span></div>
+</div>
 <button id="helpBtn" aria-label="How to play">?</button>
 <div id="help" class="hidden">
   <button id="helpX" aria-label="Close help">✕</button>
@@ -122,9 +140,10 @@
     <li>💕 find females (faint pink arrows), lead up to 3 home at once for kits</li>
     <li>🛠️ upgrades and family jobs: the button under a dam<span class="desk"> or U</span> (inside a dam ring)</li>
     <li>🔨 Build: dig canals, new dams, 🧨 blow up cliffs</li>
-    <li class="desk">Keys: Q/E/R/T worker/warrior/trucker/harvester · B build · C canal · V dam · X demolition · 1–9 buy</li>
+    <li>🗺️ the dam button above ? opens the map<span class="desk"> (or M)</span>: drag to pan, pinch<span class="desk"> or scroll</span> to zoom</li>
+    <li class="desk">Keys: Q/E/R/T worker/warrior/trucker/harvester · M map · B build · C canal · V dam · X demolition · 1–9 buy</li>
   </ul>
 </div>
-<script src="game.js?v=1797111015"></script>
+<script src="game.js?v=1797111222"></script>
 </body>
 </html>

@@ -687,6 +687,8 @@ function assignVehicle(kind, dir) {
 // ---------- input ----------
 const keys = {};
 window.addEventListener('keydown', e => {
+  if (e.key.toLowerCase() === 'm' || (e.key === 'Escape' && mapOpen)) { setMap(!mapOpen); return; }
+  if (mapOpen) return;
   keys[e.key.toLowerCase()] = true;
   const n = parseInt(e.key, 10);
   if (n >= 1 && n <= UPS.length) buy(UPS[n - 1]);
@@ -2926,10 +2928,135 @@ function drawJoystick() {
   ctx.beginPath(); ctx.arc(pointer.x, pointer.y, 26, 0, 7); ctx.fill(); ctx.stroke();
 }
 
+// ---------- map ----------
+// A big overhead map. The world is a pure function of cell coords, so it's drawn straight from the
+// same functions as the game: one buffer pixel per cell (or per few cells when zoomed far out),
+// filled in a few rows per frame, then scaled up pixelated. The game pauses while it's open.
+const mapEl = document.getElementById('map'), mapCv = document.getElementById('mapCv'), mctx = mapCv.getContext('2d');
+const MAP_MIN = 0.8, MAP_MAX = 12;
+let mapOpen = false, mapScale = 2, mapCx = 0, mapCy = 0; // CSS px per cell, view centre in cells
+let mapBufs = [];   // [{ cv, img, x0, y0, step, w, h, row }] newest last; older ones show under it while it fills
+const M_COL = {
+  water: [74, 159, 216], cliff: [141, 141, 146], open: [126, 178, 90], cleared: [220, 194, 140],
+  tree: TYPES.map(T => { const h = T.leaf.slice(1); return [0, 2, 4].map(i => Math.round(parseInt(h.substr(i, 2), 16) * 0.85)); }),
+};
+function mapCell(cx, cy) {
+  if (isWater(cx, cy)) return M_COL.water;
+  const k = cx + ',' + cy, bl = blasted.size && blasted.has(k);
+  if (!bl && rawTerrain(cx, cy) === T_CLIFF) return M_COL.cliff; // rawTerrain: skip the memo so a big map doesn't flush it
+  if ((Math.abs(cx - START_CX) <= 1 && Math.abs(cy) <= 1) || hash(cx, cy, 1) > 0.62 || campClearing(cx, cy)) return bl ? M_COL.cleared : M_COL.open;
+  if (bl || state.felled.has(k)) return M_COL.cleared;
+  const maxT = Math.min(5, 1 + Math.floor(Math.hypot(cx, cy) / 20));
+  return M_COL.tree[Math.min(maxT, Math.floor(Math.pow(hash(cx, cy, 4), 1.4) * (maxT + 1)))];
+}
+function mapSize() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1), w = mapCv.clientWidth, h = mapCv.clientHeight;
+  if (mapCv.width !== Math.round(w * dpr) || mapCv.height !== Math.round(h * dpr)) { mapCv.width = Math.round(w * dpr); mapCv.height = Math.round(h * dpr); }
+  return { w, h, dpr };
+}
+// start filling a fresh buffer for the current view
+function mapRender() {
+  const { w, h } = mapSize();
+  const step = Math.max(1, Math.ceil(1 / mapScale)), pad = 1.15;
+  const wc = Math.ceil(w / mapScale * pad / step), hc = Math.ceil(h / mapScale * pad / step);
+  const x0 = Math.floor(mapCx - wc * step / 2), y0 = Math.floor(mapCy - hc * step / 2);
+  const cv = document.createElement('canvas'); cv.width = wc; cv.height = hc;
+  mapBufs.push({ cv, c: cv.getContext('2d'), img: new ImageData(wc, hc), x0, y0, step, w: wc, h: hc, row: 0 });
+  if (mapBufs.length > 2) mapBufs.shift();
+}
+function mapFill() {
+  const b = mapBufs[mapBufs.length - 1];
+  if (!b || b.row >= b.h) return;
+  const t0 = performance.now(), d = b.img.data, r0 = b.row;
+  while (b.row < b.h && performance.now() - t0 < 14) {
+    const cy = b.y0 + b.row * b.step + (b.step >> 1);
+    for (let i = 0; i < b.w; i++) {
+      const c = mapCell(b.x0 + i * b.step + (b.step >> 1), cy), o = (b.row * b.w + i) * 4;
+      d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255;
+    }
+    b.row++;
+  }
+  b.c.putImageData(b.img, 0, 0, 0, r0, b.w, b.row - r0);
+  if (b.row >= b.h && mapBufs.length > 1) mapBufs = [b]; // finished: drop the old one
+}
+const mapToScreen = (wx, wy, w, h) => [(wx / CELL - mapCx) * mapScale + w / 2, (wy / CELL - mapCy) * mapScale + h / 2];
+function drawMap() {
+  mapFill();
+  const { w, h, dpr } = mapSize();
+  mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  mctx.fillStyle = '#a9cf72'; mctx.fillRect(0, 0, w, h);
+  mctx.imageSmoothingEnabled = false;
+  for (const b of mapBufs) {
+    const [sx, sy] = mapToScreen(b.x0 * CELL, b.y0 * CELL, w, h);
+    mctx.drawImage(b.cv, sx, sy, b.w * b.step * mapScale, b.h * b.step * mapScale);
+  }
+  // dams: safe ring, a log icon and a label
+  for (const dm of allDams()) {
+    const [x, y] = mapToScreen(dm.x, dm.y, w, h), rr = Math.max(7, dm.r / CELL * mapScale);
+    mctx.fillStyle = 'rgba(127,255,160,0.25)'; mctx.strokeStyle = 'rgba(40,120,60,0.9)'; mctx.lineWidth = 2;
+    mctx.beginPath(); mctx.arc(x, y, rr, 0, 7); mctx.fill(); mctx.stroke();
+    mctx.fillStyle = '#8b5a2b'; mctx.strokeStyle = '#3b2412'; mctx.lineWidth = 1.5;
+    mctx.beginPath(); mctx.roundRect(x - 9, y - 4, 18, 8, 4); mctx.fill(); mctx.stroke();
+    const lbl = (dm.main ? '🏠 Home' : '🦫 Dam ' + dm.n) + ' · Lv' + dm.lv;
+    mctx.font = '900 12px Trebuchet MS, sans-serif'; mctx.textAlign = 'center'; mctx.lineWidth = 3; mctx.strokeStyle = '#3b2412'; mctx.fillStyle = '#fff3dc';
+    mctx.strokeText(lbl, x, y - Math.max(rr, 9) - 5); mctx.fillText(lbl, x, y - Math.max(rr, 9) - 5);
+  }
+  // you: a pulsing dot with a heading arrow (pinned to the edge if you're off the map view)
+  let [px, py] = mapToScreen(player.x, player.y, w, h);
+  px = Math.max(10, Math.min(w - 10, px)); py = Math.max(10, Math.min(h - 10, py));
+  mctx.fillStyle = 'rgba(255,217,138,0.35)'; mctx.beginPath(); mctx.arc(px, py, 13 + Math.sin(performance.now() / 200) * 3, 0, 7); mctx.fill();
+  mctx.save(); mctx.translate(px, py); mctx.rotate(player.a);
+  mctx.fillStyle = '#ffd98a'; mctx.strokeStyle = '#3b2412'; mctx.lineWidth = 2;
+  mctx.beginPath(); mctx.moveTo(11, 0); mctx.lineTo(-7, -7); mctx.lineTo(-3, 0); mctx.lineTo(-7, 7); mctx.closePath(); mctx.fill(); mctx.stroke();
+  mctx.restore();
+  mctx.font = '900 13px Trebuchet MS, sans-serif'; mctx.textAlign = 'left'; mctx.fillStyle = '#3b2412'; mctx.fillText('N ↑', 10, 20);
+}
+function setMap(open) {
+  mapOpen = open;
+  mapEl.classList.toggle('hidden', !open);
+  if (open) {
+    if (!document.getElementById('panel').classList.contains('hidden') && NARROW.matches) setPanel(true);
+    document.getElementById('help').classList.add('hidden');
+    mapCx = player.x / CELL; mapCy = player.y / CELL; mapBufs = []; mapRender();
+    for (const k in keys) keys[k] = false;
+  }
+  last = performance.now();
+}
+function mapZoom(f, ax, ay) { // zoom by f, keeping screen point (ax, ay) fixed
+  const { w, h } = mapSize(), ns = Math.max(MAP_MIN, Math.min(MAP_MAX, mapScale * f));
+  if (ax !== undefined) { mapCx += (ax - w / 2) / mapScale - (ax - w / 2) / ns; mapCy += (ay - h / 2) / mapScale - (ay - h / 2) / ns; }
+  mapScale = ns;
+}
+document.getElementById('mapBtn').onclick = () => setMap(true);
+document.getElementById('mapX').onclick = () => setMap(false);
+document.getElementById('mapIn').onclick = () => { mapZoom(1.6); mapRender(); };
+document.getElementById('mapOut').onclick = () => { mapZoom(1 / 1.6); mapRender(); };
+document.getElementById('mapMe').onclick = () => { mapCx = player.x / CELL; mapCy = player.y / CELL; mapRender(); };
+// drag to pan, pinch or wheel to zoom; the detail is redrawn when you let go
+const mapPtrs = new Map();
+let pinch0 = 0;
+mapCv.addEventListener('pointerdown', e => { mapCv.setPointerCapture(e.pointerId); mapPtrs.set(e.pointerId, { x: e.offsetX, y: e.offsetY }); pinch0 = 0; });
+mapCv.addEventListener('pointermove', e => {
+  const p = mapPtrs.get(e.pointerId); if (!p) return;
+  if (mapPtrs.size === 1) { mapCx -= (e.offsetX - p.x) / mapScale; mapCy -= (e.offsetY - p.y) / mapScale; }
+  p.x = e.offsetX; p.y = e.offsetY;
+  if (mapPtrs.size === 2) {
+    const [a, b] = [...mapPtrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (pinch0) mapZoom(d / pinch0, (a.x + b.x) / 2, (a.y + b.y) / 2);
+    pinch0 = d;
+  }
+});
+const mapUp = e => { if (mapPtrs.delete(e.pointerId) && !mapPtrs.size) mapRender(); pinch0 = 0; };
+mapCv.addEventListener('pointerup', mapUp); mapCv.addEventListener('pointercancel', mapUp);
+let wheelT = 0;
+mapCv.addEventListener('wheel', e => { e.preventDefault(); mapZoom(Math.exp(-e.deltaY * 0.0015), e.offsetX, e.offsetY); clearTimeout(wheelT); wheelT = setTimeout(mapRender, 150); }, { passive: false });
+window.addEventListener('resize', () => { if (mapOpen) mapRender(); });
+
 // ---------- loop ----------
 let last = performance.now();
 function frame(t) {
   const dt = Math.min(0.05, (t - last) / 1000); last = t;
+  if (mapOpen) { drawMap(); requestAnimationFrame(frame); return; } // the world waits while you read the map
   update(dt);
   draw();
   drawJoystick();
@@ -2939,5 +3066,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { vehicles, assignVehicle, harvDmg, blasted, blasts, blastSpot, placeBlast, byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, activeTrucks, cap, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
+window.__beaver = { setMap, mapCell, vehicles, assignVehicle, harvDmg, blasted, blasts, blastSpot, placeBlast, byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, activeTrucks, cap, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
 })();

@@ -7,7 +7,7 @@ A "stupid, mindless" 2D browser game: a beaver chomps an infinite procedural for
 
 ## Files
 
-- `index.html`: all CSS, the HUD (day/night ring, stash, tree and family count, HP and carry bars), the Family & Upgrades `#panel`, the `#build` menu, and the `#helpBtn` ? button (bottom right) that toggles the `#help` card. It loads `game.js?v=<timestamp>`.
+- `index.html`: all CSS, the HUD (day/night ring, stash, tree and family count, HP and carry bars), the Family & Upgrades `#panel`, the `#build` menu, and the `#helpBtn` ? button (bottom right) that toggles the `#help` card. It loads `game.js?v=<timestamp>`, plus the `#mapBtn` dam button and `#map` overlay.
 - `game.js`: the whole game in one IIFE (about 2,000 lines), plain Canvas 2D. There is no build step, framework or dependency.
 - `README.md`: player-facing mechanics. Keep it in step when gameplay changes.
 - `scripts/pre-commit`: the cache-busting hook (see Deploying).
@@ -50,6 +50,7 @@ Run `git commit` then `git push` to `main`. Pages updates in about a minute.
 - **Cliffs:** `terrain`/`isCliff` (memoised) are impassable and get denser with distance. `cliffPush` handles collision.
 - **Kit pathfinding:** all kit movement goes through `kitWalk(b, tx, ty, speed, dt, stop)`. It walks straight while `clearLine` sees no cliff, otherwise follows an A* path over cells (`findPath`, 8-way, no corner cutting, `NAV_MAX` node budget), cached on `b.nav` and re-planned when the goal moves 1.5 cells or every 3s. If no path is found it falls back to walking straight; workers then skip that tree (`b.skip`).
 - **Biomes:** purely visual (`biome`, `pickBiome`, `groundCol`, `treeLook`): N snowy, E pines, S marsh/willows, W autumn. They blend in from about 18 to 90 cells out, and stats never change.
+- **Map (`// ---------- map`):** `setMap(open)` (M, Esc, `#mapBtn`). While open, `frame()` skips `update`/`draw` (the game pauses) and calls `drawMap`. `mapCell(cx, cy)` colours one cell from the world functions (it uses `rawTerrain`, not the memoised `terrain`, so a big map doesn't flush `terrainMemo`). `mapRender()` starts a buffer at one pixel per cell (per `ceil(1/mapScale)` cells when zoomed out), and `mapFill()` fills it in about 14ms of rows per frame; the previous buffer stays underneath until the new one finishes. Dams, labels and the player arrow are drawn on top at full resolution. `mapScale` is CSS px per cell, from `MAP_MIN` 0.8 to `MAP_MAX` 12. Drag pans, pinch and wheel zoom, and the detail redraws on release.
 - **Camera:** `ZOOM = 0.82`, with `VW()/VH()` giving the world-space viewport. Sprites are y-sorted each frame. Night is drawn as a separate darkness canvas, with light holes cut using `destination-out`.
 
 ## Core systems in `game.js` (search for the `// ----------` section headers)
