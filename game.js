@@ -49,9 +49,64 @@ function isWater(cx, cy) {
   return false;
 }
 
+// ---------- terrain: cliffs (impassable) and tall grass (-50% speed) ----------
+// Both get denser the farther you are from the dam, ramping up alongside the tree tiers
+// (nothing within 10 cells of the dam, full density by ~120 cells where ancient trees live).
+function vnoise(x, y, sd) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const a = hash(xi, yi, sd), b = hash(xi + 1, yi, sd), c = hash(xi, yi + 1, sd), d = hash(xi + 1, yi + 1, sd);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+const T_NONE = 0, T_CLIFF = 1, T_GRASS = 2;
+const terrainMemo = new Map();
+function rawTerrain(cx, cy) {
+  const d = Math.hypot(cx, cy);
+  if (d < 10) return T_NONE;
+  if (Math.abs(cx - riverXf(cy)) < 3.5) return T_NONE; // keep river banks clear
+  const k = Math.min(1, (d - 10) / 110);
+  // cliffs: thin winding ridges of noise, broken up by a second noise so there are always ways around
+  const n = vnoise(cx / 11, cy / 11, 40);
+  const ridge = 1 - Math.abs(2 * n - 1);
+  const gap = vnoise(cx / 6, cy / 6, 41);
+  if (ridge > 0.98 - 0.075 * k && gap > 0.55 - 0.17 * k) return T_CLIFF;
+  const g = vnoise(cx / 7, cy / 7, 42) * 0.8 + hash(cx, cy, 43) * 0.2;
+  if (g > 0.82 - 0.22 * k) return T_GRASS;
+  return T_NONE;
+}
+function terrain(cx, cy) {
+  const key = cx * 100003 + cy;
+  let t = terrainMemo.get(key);
+  if (t === undefined) {
+    if (terrainMemo.size > 60000) terrainMemo.clear();
+    t = rawTerrain(cx, cy); terrainMemo.set(key, t);
+  }
+  if (t !== T_NONE && isWater(cx, cy)) return T_NONE;
+  return t;
+}
+const isCliff = (cx, cy) => terrain(cx, cy) === T_CLIFF;
+const inGrass = (x, y) => terrain(Math.floor(x / CELL), Math.floor(y / CELL)) === T_GRASS;
+// push a circle (x, y, rad) out of any cliff cells it overlaps
+function cliffPush(e, rad) {
+  const cx0 = Math.floor((e.x - rad) / CELL), cx1 = Math.floor((e.x + rad) / CELL);
+  const cy0 = Math.floor((e.y - rad) / CELL), cy1 = Math.floor((e.y + rad) / CELL);
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+    if (!isCliff(cx, cy)) continue;
+    const L = cx * CELL, T = cy * CELL, R = L + CELL, B = T + CELL;
+    const px = Math.max(L, Math.min(e.x, R)), py = Math.max(T, Math.min(e.y, B));
+    let dx = e.x - px, dy = e.y - py, d = Math.hypot(dx, dy);
+    if (d >= rad) continue;
+    if (d < 0.001) { // center inside the block: shove out the nearest side
+      const opts = [[e.x - L, -1, 0], [R - e.x, 1, 0], [e.y - T, 0, -1], [B - e.y, 0, 1]].sort((a, b) => a[0] - b[0])[0];
+      e.x += opts[1] * (opts[0] + rad); e.y += opts[2] * (opts[0] + rad);
+    } else { e.x = px + dx / d * rad; e.y = py + dy / d * rad; }
+  }
+}
+
 function treeAt(cx, cy) {
   if (Math.abs(cx - START_CX) <= 1 && Math.abs(cy) <= 1) return null;
   if (isWater(cx, cy)) return null;
+  if (isCliff(cx, cy)) return null;
   if (hash(cx, cy, 1) > 0.62) return null;
   const key = cx + ',' + cy;
   if (state.felled.has(key)) return null;
@@ -127,7 +182,6 @@ const hasNest = t => t.t > 0 && hash(t.cx, t.cy, 30) < NEST_CHANCE && !nestPoppe
 
 // ---------- save (browser cookies) ----------
 const COOKIE_AGE = 60 * 60 * 24 * 365 * 2; // 2 years
-const FELLED_COOKIE_MAX = 3600;            // chars; keeps the most recent stumps, older ones regrow
 function setCookie(name, val) {
   document.cookie = `${name}=${val}; max-age=${COOKIE_AGE}; path=/; SameSite=Lax`;
 }
@@ -137,10 +191,39 @@ function getCookie(name) {
 }
 function delCookie(name) { document.cookie = `${name}=; max-age=0; path=/; SameSite=Lax`; }
 
+// The forest map (every felled tree) is too big for cookies: cookies ride along on every request,
+// and a big one gets the page refused. So progress lives in cookies, and the stump map lives in
+// localStorage, packed as one 256-bit bitmap per 16×16-cell chunk (≈45 bytes per chunk).
+const CH = 16;
+function encodeFelled() {
+  const chunks = new Map();
+  for (const k of state.felled) {
+    const i = k.indexOf(','), cx = +k.slice(0, i), cy = +k.slice(i + 1);
+    const kx = Math.floor(cx / CH), ky = Math.floor(cy / CH), ck = kx + ',' + ky;
+    let a = chunks.get(ck);
+    if (!a) { a = new Uint8Array(CH * CH / 8); chunks.set(ck, a); }
+    const bit = (cy - ky * CH) * CH + (cx - kx * CH);
+    a[bit >> 3] |= 1 << (bit & 7);
+  }
+  const o = {};
+  for (const [ck, a] of chunks) o[ck] = btoa(String.fromCharCode(...a));
+  return JSON.stringify(o);
+}
+function decodeFelled(str) {
+  const o = JSON.parse(str), out = [];
+  for (const ck in o) {
+    const [kx, ky] = ck.split(',').map(Number), bin = atob(o[ck]);
+    for (let bit = 0; bit < CH * CH; bit++) {
+      if (bin.charCodeAt(bit >> 3) & (1 << (bit & 7))) out.push((kx * CH + bit % CH) + ',' + (ky * CH + Math.floor(bit / CH)));
+    }
+  }
+  return out;
+}
+
 function load() {
   if (/[?&]reset\b/.test(location.search)) {
     delCookie('db_save'); delCookie('db_felled'); delCookie('db_panel');
-    localStorage.removeItem('dambeaver');
+    localStorage.removeItem('dambeaver'); localStorage.removeItem('db_forest');
     history.replaceState(null, '', location.pathname);
     return;
   }
@@ -156,6 +239,7 @@ function load() {
       s = JSON.parse(localStorage.getItem('dambeaver') || 'null');
       if (s) felled = s.felled || [];
     }
+    try { const fm = localStorage.getItem('db_forest'); if (fm) felled = felled.concat(decodeFelled(fm)); } catch (e) {}
     if (!s) return;
     Object.assign(state.lv, s.lv || {});
     state.buddyMode = s.buddyMode === 'sleep' ? 'sleep' : 'work';
@@ -171,23 +255,18 @@ function save() {
     wood: r(state.wood), carry: r(state.carry), total: r(state.total), felledCount: state.felledCount,
     lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, px: Math.round(state.px), py: Math.round(state.py),
   })));
-  // newest stumps first, until the cookie budget is used up
-  const keys = [...state.felled];
-  const out = [];
-  let len = 0;
-  for (let i = keys.length - 1; i >= 0; i--) {
-    const k = keys[i].replace(',', '_');
-    if (len + k.length + 1 > FELLED_COOKIE_MAX) break;
-    out.push(k); len += k.length + 1;
+  if (state.felled.size !== savedFelled) {
+    try { localStorage.setItem('db_forest', encodeFelled()); savedFelled = state.felled.size; delCookie('db_felled'); } catch (e) {}
   }
-  setCookie('db_felled', out.reverse().join('|'));
 }
+let savedFelled = -1;
 load();
 setInterval(save, 4000);
 window.addEventListener('beforeunload', save);
 window.addEventListener('pagehide', save);
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
+if (isCliff(Math.floor(state.px / CELL), Math.floor(state.py / CELL))) { state.px = (START_CX + 0.5) * CELL; state.py = 0.5 * CELL; }
 const player = { x: state.px, y: state.py, a: 0, moving: false, chomp: 0, chompT: 0, walk: 0, hp: state.hp };
 function syncBuddies() {
   while (buddies.length < state.lv.buddy) {
@@ -452,7 +531,8 @@ function updateWolves(dt) {
     const dx = tx - w.x, dy = ty - w.y, d = Math.hypot(dx, dy) || 1;
     w.vx += (dx / d * sp - w.vx) * Math.min(1, dt * 6);
     w.vy += (dy / d * sp - w.vy) * Math.min(1, dt * 6);
-    moveCollide(w, w.x + w.vx * dt, w.y + w.vy * dt, 12);
+    const wg = inGrass(w.x, w.y) ? 0.8 : 1; // wolves push through tall grass better than beavers
+    moveCollide(w, w.x + w.vx * dt * wg, w.y + w.vy * dt * wg, 12);
     // wolves won't set foot in the dam's safe zone
     const zd = Math.hypot(w.x - DAM_X, w.y - DAM_Y), keep = zone + 14;
     if (zd < keep && !w.leaving) { w.x = DAM_X + (w.x - DAM_X) / (zd || 1) * keep; w.y = DAM_Y + (w.y - DAM_Y) / (zd || 1) * keep; }
@@ -500,12 +580,14 @@ function floatText(x, y, s, c, size) { texts.push({ x, y, s, c, size: size || 16
 
 function moveCollide(e, nx, ny, rad) {
   e.x = nx; e.y = ny;
+  cliffPush(e, rad);
   const near = nearbyTrees(e.x, e.y, rad + 20);
   for (const t of near) {
     const tr = TYPES[t.t].r * 0.4 + rad;
     const dx = e.x - t.x, dy = e.y - t.y, d = Math.hypot(dx, dy);
     if (d < tr && d > 0.001) { e.x = t.x + dx / d * tr; e.y = t.y + dy / d * tr; }
   }
+  cliffPush(e, rad);
 }
 
 function update(dt) {
@@ -527,7 +609,7 @@ function update(dt) {
   if (ml > 0) {
     mx /= ml; my /= ml;
     const inWater = isWater(Math.floor(player.x / CELL), Math.floor(player.y / CELL));
-    const sp = 170 * Math.pow(1.12, state.lv.speed) * (inWater ? 0.75 : 1) * weightMult();
+    const sp = 170 * Math.pow(1.12, state.lv.speed) * (inWater ? 0.75 : 1) * (inGrass(player.x, player.y) ? 0.5 : 1) * weightMult();
     moveCollide(player, player.x + mx * sp * dt, player.y + my * sp * dt, 16);
     player.a = Math.atan2(my, mx);
     player.walk += dt * sp * 0.08;
@@ -605,7 +687,7 @@ function update(dt) {
       const dx = hx - b.x, dy = hy - b.y, d = Math.hypot(dx, dy);
       b.moving = d > 6;
       b.target = null;
-      if (b.moving) { const sp = Math.min(d / dt, b.down ? 140 : 190); b.a = Math.atan2(dy, dx); b.x += dx / d * sp * dt; b.y += dy / d * sp * dt; b.walk += dt * 11; }
+      if (b.moving) { const sp = Math.min(d / dt, (b.down ? 140 : 190) * (inGrass(b.x, b.y) ? 0.5 : 1)); b.a = Math.atan2(dy, dx); b.x += dx / d * sp * dt; b.y += dy / d * sp * dt; b.walk += dt * 11; cliffPush(b, 12); }
       continue;
     }
     const fromP = Math.hypot(b.x - player.x, b.y - player.y);
@@ -625,14 +707,19 @@ function update(dt) {
       const want = TYPES[b.target.t].r * 0.4 + 18;
       if (d > want) {
         const sp = 150 * Math.pow(1.08, state.lv.speed) * (fromP > 350 ? 1.8 : 1);
-        b.x += dx / d * sp * dt; b.y += dy / d * sp * dt; b.moving = true; b.walk += dt * sp * 0.08;
+        const gsp = sp * (inGrass(b.x, b.y) ? 0.5 : 1);
+        b.x += dx / d * gsp * dt; b.y += dy / d * gsp * dt; b.moving = true; b.walk += dt * gsp * 0.08; cliffPush(b, 12);
+        // stuck behind a cliff? give up on that tree
+        b.stuck = (b.stuck || 0) + dt;
+        if (b.stuck > 1.2) { if (Math.hypot(b.x - (b.sx || 0), b.y - (b.sy || 0)) < 25) b.target = null; b.stuck = 0; b.sx = b.x; b.sy = b.y; }
       } else {
         b.chompT -= dt;
         if (b.chompT <= 0 && !isFull()) { b.chompT = 0.35; b.chomp = 1; damage(b.target, dmg(state.lv.teeth) * 0.5, b.x); }
       }
     } else if (fromP > 90) {
       const dx = player.x - b.x, dy = player.y - b.y;
-      b.a = Math.atan2(dy, dx); b.x += dx / fromP * 160 * dt; b.y += dy / fromP * 160 * dt; b.moving = true; b.walk += dt * 13;
+      const gsp = 160 * (inGrass(b.x, b.y) ? 0.5 : 1);
+      b.a = Math.atan2(dy, dx); b.x += dx / fromP * gsp * dt; b.y += dy / fromP * gsp * dt; b.moving = true; b.walk += dt * 13; cliffPush(b, 12);
     }
   }
 
@@ -719,6 +806,57 @@ function drawTree(t, x, y, alpha, hitAgo) {
     ctx.fillStyle = '#0008'; ctx.fillRect(x - bw / 2, y - th - r * 2.2 - 6, bw, 5);
     ctx.fillStyle = frac > 0.5 ? '#9be35a' : frac > 0.25 ? '#ffd23f' : '#ff6b3d';
     ctx.fillRect(x - bw / 2, y - th - r * 2.2 - 6, bw * frac, 5);
+  }
+}
+
+const ROCK = ['#8d8a83', '#9a968e', '#85827c', '#a09c93'];
+function drawCliff(cx, cy) {
+  const x = cx * CELL, y = cy * CELL, H = 16; // top face is raised H px; the front face shows below
+  const n = isCliff(cx, cy - 1), sB = isCliff(cx, cy + 1), w = isCliff(cx - 1, cy), e = isCliff(cx + 1, cy);
+  const inset = 5, l = w ? 0 : inset, r = e ? 0 : inset, t = n ? 0 : inset;
+  // front (south) face where the cliff drops off
+  if (!sB) {
+    ctx.fillStyle = '#5f5b55';
+    ctx.fillRect(x + l, y + CELL - H, CELL - l - r, H + 2);
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    ctx.fillRect(x + l, y + CELL + 2, CELL - l - r, 6);
+    ctx.strokeStyle = '#4c4843'; ctx.lineWidth = 1.5;
+    for (let i = 1; i < 4; i++) { const sx = x + l + (CELL - l - r) * (i / 4) + (hash(cx, cy, 50 + i) - 0.5) * 8; ctx.beginPath(); ctx.moveTo(sx, y + CELL - H + 2); ctx.lineTo(sx + 2, y + CELL); ctx.stroke(); }
+  }
+  // top face
+  ctx.fillStyle = ROCK[Math.floor(hash(cx, cy, 51) * ROCK.length)];
+  const bot = sB ? CELL + 1 : CELL - H;
+  ctx.beginPath();
+  ctx.roundRect(x + l - (w ? 1 : 0), y + t - (n ? 1 : 0) - (n ? 0 : 0), CELL - l - r + (w ? 1 : 0) + (e ? 1 : 0), bot - t + (n ? 1 : 0), [n || w ? 0 : 8, n || e ? 0 : 8, 0, 0]);
+  ctx.fill();
+  // highlights / cracks for texture
+  ctx.fillStyle = 'rgba(255,255,255,0.13)';
+  ctx.beginPath(); ctx.ellipse(x + CELL * (0.25 + hash(cx, cy, 52) * 0.5), y + t + 8 + hash(cx, cy, 53) * 10, 9, 4, 0, 0, 7); ctx.fill();
+  if (hash(cx, cy, 54) < 0.5) {
+    ctx.strokeStyle = 'rgba(0,0,0,0.18)'; ctx.lineWidth = 1.5;
+    const sx = x + CELL * (0.2 + hash(cx, cy, 55) * 0.6), sy = y + t + 6;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + 6, sy + 9); ctx.lineTo(sx + 2, sy + 17); ctx.stroke();
+  }
+  if (hash(cx, cy, 56) < 0.3) { // a bit of moss
+    ctx.fillStyle = 'rgba(90,140,60,0.55)';
+    ctx.beginPath(); ctx.ellipse(x + CELL * (0.3 + hash(cx, cy, 57) * 0.4), y + t + 4, 7, 3, 0, 0, 7); ctx.fill();
+  }
+}
+function drawGrass(cx, cy) {
+  const sway = Math.sin(now * 1.6 + cx * 0.7 + cy * 0.3) * 3;
+  for (let pass = 0; pass < 2; pass++) {
+    ctx.strokeStyle = pass ? '#c4c968' : '#8fae45'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const bx = (cx + 0.1 + hash(cx, cy, 60 + i) * 0.8) * CELL, by = (cy + 0.3 + hash(cx, cy, 70 + i) * 0.6) * CELL;
+      for (let j = -2; j <= 2; j++) {
+        if ((j + 2) % 2 !== pass) continue;
+        const h = 16 + hash(cx * 7 + i, cy * 3 + j, 80) * 10;
+        ctx.moveTo(bx + j * 2.5, by);
+        ctx.quadraticCurveTo(bx + j * 3, by - h * 0.6, bx + j * 4 + sway, by - h);
+      }
+    }
+    ctx.stroke();
   }
 }
 
@@ -882,6 +1020,13 @@ function draw() {
     }
   }
 
+  // tall grass base (blades are drawn as sprites so beavers can hide in them)
+  for (let cy = c0y; cy <= c1y; cy++) for (let cx = c0x; cx <= c1x; cx++) {
+    if (terrain(cx, cy) !== T_GRASS) continue;
+    ctx.fillStyle = 'rgba(176,170,70,0.45)';
+    ctx.beginPath(); ctx.ellipse((cx + 0.5) * CELL, (cy + 0.55) * CELL, CELL * 0.72, CELL * 0.62, 0, 0, 7); ctx.fill();
+  }
+
   // river (smooth band)
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   ctx.beginPath();
@@ -934,6 +1079,11 @@ function draw() {
       ctx.beginPath(); ctx.ellipse(t.x + 4, t.y, R * 0.8, R * 0.35, 0, 0, 7); ctx.fill();
       drawTree(t, t.x, t.y, 1, hitT.has(t.key) ? now - hitT.get(t.key) : 9);
     } });
+  }
+  for (let cy = c0y; cy <= c1y; cy++) for (let cx = c0x; cx <= c1x; cx++) {
+    const tr = terrain(cx, cy);
+    if (tr === T_CLIFF) sprites.push({ y: (cy + 1) * CELL - 1, f: () => drawCliff(cx, cy) });
+    else if (tr === T_GRASS) sprites.push({ y: (cy + 0.9) * CELL, f: () => drawGrass(cx, cy) });
   }
   for (const f of falling) sprites.push({ y: f.y, f: () => {
     const p = Math.min(1, (now - f.t0) / 0.7), e = p * p;
@@ -1144,5 +1294,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone };
+window.__beaver = { terrain, inGrass, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone };
 })();
