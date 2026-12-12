@@ -36,29 +36,44 @@ const TYPES = [
 const riverXf = (cy) => Math.sin(cy * 0.08) * 4 + Math.sin(cy * 0.023) * 9;
 
 const DAM_X = 0.5 * CELL, DAM_Y = 0.5 * CELL;
-const damWidth = () => (3 + Math.min(state.lv.dam, 12) * 0.35) * CELL;
-const damZone = () => damWidth() / 2 + 45;
-function pondR() { return state.lv.dam * 0.9; }
-// Player-built water: canal cells dug off the river, and outpost dams placed on those canals.
+// Every dam (home or built) works the same way; these take a dam level (default: the home dam's).
+const damWidth = (lv = state.lv.dam) => (3 + Math.min(lv, 12) * 0.35) * CELL;
+const damZone = (lv = state.lv.dam) => damWidth(lv) / 2 + 45;
+const pondR = (lv = state.lv.dam) => lv * 0.9;
+// Player-built water: canal cells dug off the river, and new dams placed on those canals.
 const canals = new Set();          // 'cx,cy'
-const outposts = [];               // { cx, cy, x, y }
-const OUT_ZONE = (3.35 * CELL) / 2 + 45; // an outpost is a level-1 dam: same ring as the main dam at Lv1
+const outposts = [];               // built dams: { cx, cy, x, y, lv, pd: [dx, dy] pond direction }
 const CANAL_COST = 100, DAM_MIN_GAP = 12 * CELL;
 const outpostCost = () => Math.round(2000 * Math.pow(1.8, outposts.length));
+const totalLv = () => state.lv.dam + outposts.reduce((n, o) => n + o.lv, 0);
 let buildDirty = false;
 // Water is a beaver highway: beavers swim much faster than they waddle. Wolves hate it.
 const SWIM = 1.6, WOLF_WADE = 0.7;
 const inWaterAt = (x, y) => isWater(Math.floor(x / CELL), Math.floor(y / CELL));
 const swim = (x, y) => inWaterAt(x, y) ? SWIM : 1;
+// a dam's pond: half an ellipse on its upstream side (pd), growing with its level
+function inPond(cx, cy, dcx, dcy, lv, pd) {
+  const pr = pondR(lv);
+  if (pr <= 0) return false;
+  const rx = cx - dcx, ry = cy - dcy;
+  const along = rx * pd[0] + ry * pd[1], perp = rx * pd[1] - ry * pd[0];
+  if (along < 0) return false;
+  const a = perp / (pr * 1.4 + 1.5), b = (along - pr) / (pr + 0.5);
+  return a * a + b * b <= 1;
+}
 function isWater(cx, cy) {
   if (canals.has(cx + ',' + cy)) return true;
   if (Math.abs(cx - Math.round(riverXf(cy))) <= 1) return true;
-  const pr = pondR();
-  if (pr > 0) {
-    const dx = (cx - 0) / (pr * 1.4 + 1.5), dy = (cy + pr) / (pr + 0.5);
-    if (dx * dx + dy * dy <= 1 && cy <= 0) return true;
-  }
+  if (inPond(cx, cy, 0, 0, state.lv.dam, [0, -1])) return true;
+  for (const o of outposts) if (inPond(cx, cy, o.cx, o.cy, o.lv, o.pd)) return true;
   return false;
+}
+// where a built dam's pond goes: along the canal, on the side away from the river (else north, like home)
+function pondDir(cx, cy) {
+  const horiz = canals.has((cx - 1) + ',' + cy) || canals.has((cx + 1) + ',' + cy);
+  const vert = canals.has(cx + ',' + (cy - 1)) || canals.has(cx + ',' + (cy + 1));
+  if (horiz && !vert) return [cx >= riverXf(cy) ? 1 : -1, 0];
+  return [0, -1];
 }
 
 // ---------- terrain: cliffs (impassable) and tall grass (-50% speed) ----------
@@ -196,13 +211,14 @@ const UPS = [
   { id: 'speed',  ic: '💨', nm: 'Zoomies',       ds: l => `Waddle speed +8%`,                           base: 15, g: 1.6, max: 15 },
   { id: 'spear',  ic: '🗡️', nm: 'Sharper Spears', ds: l => `Warrior jab ${fmt(spearDmg(l))} → ${fmt(spearDmg(l + 1))} dmg`, base: 90, g: 1.9, max: 25 },
   { id: 'timber', ic: '🌲', nm: 'TIMBER!',       ds: l => `Domino chance ${l * 6}% → ${(l + 1) * 6}%`, base: 80, g: 2.0, max: 8 },
-  { id: 'dam',    ic: '🏗️', nm: 'Grow the Dam',  ds: l => `Fish for ${popCap(l)} → ${popCap(l + 1)} kits · wood ×${damMult(l + 1).toFixed(1)}`, base: 50, g: 1.55, max: 9999 },
+  { id: 'dam',    ic: '🏗️', nm: 'Grow the Dam',  ds: l => `This dam: +6 kits of fish · wood ×${damMult(l).toFixed(1)} → ×${damMult(l + 1).toFixed(1)}`, base: 50, g: 1.55, max: 9999 },
 ];
 const dmg = l => Math.pow(1.4, l);
 const dmgStr = d => d < 100 ? d.toFixed(1) : fmt(d);
 const damMult = l => 1 + l * 0.2;
 // Family: a bigger dam means a bigger pond, more fish, room for more kits (like AoE houses).
-const popCap = l => 2 + l * 6;
+// every dam level, at any dam, adds fish for 6 more kits
+const popCap = () => 2 + totalLv() * 6;
 const spearDmg = l => Math.round(18 * Math.pow(1.25, l));
 const carryCap = l => Math.round(15 * Math.pow(1.38, l));
 const cap = () => carryCap(state.lv.carry);
@@ -254,8 +270,8 @@ function darkness() {
 }
 // every dam (the main one plus outposts) is a safe zone and a wood drop-off
 function allDams() {
-  const out = [{ x: DAM_X, y: DAM_Y, r: damZone(), lv: state.lv.dam, main: true }];
-  for (const o of outposts) out.push({ x: o.x, y: o.y, r: OUT_ZONE, lv: 1, main: false });
+  const out = [{ x: DAM_X, y: DAM_Y, cx: 0, cy: 0, r: damZone(), lv: state.lv.dam, pd: [0, -1], main: true, n: 1 }];
+  outposts.forEach((o, i) => out.push({ x: o.x, y: o.y, cx: o.cx, cy: o.cy, r: damZone(o.lv), lv: o.lv, pd: o.pd, main: false, ref: o, n: i + 2 }));
   return out;
 }
 function damAt(x, y) { for (const d of allDams()) if (Math.hypot(x - d.x, y - d.y) < d.r) return d; return null; }
@@ -265,6 +281,9 @@ function nearestDam(x, y) {
   for (const d of allDams()) { const dd = Math.hypot(x - d.x, y - d.y); if (dd < bd) { bd = dd; best = d; } }
   return best;
 }
+// the dam you're standing in (or the closest one): what "Grow the Dam" upgrades
+const curDam = () => damAt(player.x, player.y) || nearestDam(player.x, player.y);
+const lvOf = u => u.id === 'dam' ? curDam().lv : state.lv[u.id];
 function pushOutOfZones(e, pad) {
   for (const d of allDams()) {
     const zd = Math.hypot(e.x - d.x, e.y - d.y), keep = d.r + pad;
@@ -340,7 +359,7 @@ function load() {
       const bd = JSON.parse(localStorage.getItem('db_build') || 'null');
       if (bd) {
         for (const k of bd.c || []) canals.add(k);
-        for (const [cx, cy] of bd.d || []) outposts.push({ cx, cy, x: (cx + 0.5) * CELL, y: (cy + 0.5) * CELL });
+        for (const [cx, cy, lv, px, py] of bd.d || []) outposts.push({ cx, cy, x: (cx + 0.5) * CELL, y: (cy + 0.5) * CELL, lv: lv || 1, pd: px === undefined ? pondDir(cx, cy) : [px, py] });
       }
     } catch (e) {}
     if (!s) return;
@@ -365,7 +384,7 @@ function save() {
     mate: state.mate && { st: state.mate.st === 'follow' ? 'follow' : state.mate.st, x: Math.round(state.mate.x), y: Math.round(state.mate.y), t: Math.round(state.mate.t || 0) }, px: Math.round(state.px), py: Math.round(state.py),
   })));
   if (buildDirty) {
-    try { localStorage.setItem('db_build', JSON.stringify({ c: [...canals], d: outposts.map(o => [o.cx, o.cy]) })); buildDirty = false; } catch (e) {}
+    try { localStorage.setItem('db_build', JSON.stringify({ c: [...canals], d: outposts.map(o => [o.cx, o.cy, o.lv, o.pd[0], o.pd[1]]) })); buildDirty = false; } catch (e) {}
   }
   if (state.felled.size !== savedFelled) {
     try { localStorage.setItem('db_forest', encodeFelled()); savedFelled = state.felled.size; delCookie('db_felled'); } catch (e) {}
@@ -494,7 +513,7 @@ document.getElementById('toggle').onclick = togglePanel;
 document.querySelector('#panel h2').onclick = togglePanel;
 setPanel(getCookie('db_panel') ? getCookie('db_panel') === '1' : IS_TOUCH);
 function buy(u) {
-  const l = state.lv[u.id];
+  const l = lvOf(u);
   if (l >= u.max) return;
   if (!inSafeZone(player.x, player.y)) {
     if (now - lockNag > 1.5) { lockNag = now; floatText(player.x, player.y - 44, '🔒 Upgrades only in a safe zone', '#ffd678', 15); }
@@ -503,13 +522,13 @@ function buy(u) {
   const c = cost(u, l);
   if (state.wood < c) return;
   state.wood -= c;
-  state.lv[u.id]++;
   if (u.id === 'dam') {
-    floatText(0, -20, 'DAM GROWS!', '#7fd3ff', 26);
-    floatText(0, 6, `🐟 more fish: room for ${popCap(state.lv.dam)} kits`, '#bfefff', 15);
-    // flood trees in the new pond
+    const d = curDam();
+    if (d.main) state.lv.dam++; else { d.ref.lv++; buildDirty = true; }
+    floatText(d.x, d.y - 20, 'DAM GROWS!', '#7fd3ff', 26);
+    floatText(d.x, d.y + 6, `🐟 more fish: room for ${popCap()} kits`, '#bfefff', 15);
     shake = Math.max(shake, 6);
-  }
+  } else state.lv[u.id]++;
   refreshUI();
 }
 const $ = id => document.getElementById(id);
@@ -519,7 +538,7 @@ const RING_C = 2 * Math.PI * 19;
 function refreshUI() {
   const safeNow = inSafeZone(player.x, player.y);
   UPS.forEach((u, i) => {
-    const b = btns[i], l = state.lv[u.id], maxed = l >= u.max, c = cost(u, l);
+    const b = btns[i], l = lvOf(u), maxed = l >= u.max, c = cost(u, l);
     b.querySelector('.lv').textContent = l ? `Lv${l}` : '';
     b.querySelector('.ds').textContent = maxed ? 'MAXED' : u.ds(l);
     b.querySelector('.cost').textContent = maxed ? '—' : '🪵' + fmt(c);
@@ -528,7 +547,7 @@ function refreshUI() {
   upNote.style.display = safeNow ? 'none' : '';
   refreshBuild();
   $wood.textContent = '🪵 ' + fmt(Math.floor(state.wood));
-  const capN = popCap(state.lv.dam), fs = famSize();
+  const capN = popCap(), fs = famSize();
   $('famHud').textContent = `🦫 ${fs}/${capN}`;
   $('famCount').textContent = `${fs} / ${capN} 🐟`;
   $('fIdle').textContent = state.fam.idle; $('fWorker').textContent = state.fam.worker; $('fWarrior').textContent = state.fam.warrior;
@@ -570,7 +589,7 @@ function fmt(n) {
 setInterval(refreshUI, 150);
 setTimeout(() => { document.getElementById('help').style.opacity = 0; }, 12000);
 
-// ---------- building: canals and outpost dams ----------
+// ---------- building: canals and new dams ----------
 // Canal digging is a toggle: while it's on, every dry cell you step onto that touches water becomes
 // canal (so canals always branch off the river), until you run out of wood or switch it off.
 let digging = false;
@@ -607,7 +626,7 @@ function updateDigging() {
   if (sp.ok) digCanal(sp);
   if (state.wood < CANAL_COST) { digging = false; floatText(player.x, player.y - 60, 'Out of wood: digging off', '#ff8a6b', 16); refreshBuild(); }
 }
-// Drop an outpost dam on the nearest canal cell you dug.
+// Drop a new dam (a full dam, starting at Lv1) on the nearest canal cell you dug.
 function outpostSpot() {
   const pcx = Math.floor(player.x / CELL), pcy = Math.floor(player.y / CELL);
   let best = null, bd = CELL * 1.4;
@@ -622,7 +641,7 @@ function outpostSpot() {
   if (!best) spot.why = 'Stand by a canal you dug';
   else if (allDams().some(d => Math.hypot(d.x - spot.x, d.y - spot.y) < DAM_MIN_GAP)) spot.why = 'Too close to another dam';
   else if (state.wood < outpostCost()) spot.why = `Need ${fmt(outpostCost())} 🪵 in stash`;
-  else { spot.ok = true; spot.why = 'New drop-off & safe zone'; }
+  else { spot.ok = true; spot.why = 'A new Lv1 dam: drop-off, safe, +6 fish'; }
   return spot;
 }
 function digCanal(sp) {
@@ -637,9 +656,9 @@ function placeOutpost() {
   const sp = outpostSpot();
   if (!sp.ok) { floatText(player.x, player.y - 44, sp.why, '#ff8a6b', 14); return; }
   state.wood -= outpostCost();
-  outposts.push({ cx: sp.cx, cy: sp.cy, x: sp.x, y: sp.y }); buildDirty = true;
+  outposts.push({ cx: sp.cx, cy: sp.cy, x: sp.x, y: sp.y, lv: 1, pd: pondDir(sp.cx, sp.cy) }); buildDirty = true;
   for (let i = 0; i < 30; i++) chip(sp.x + (Math.random() - .5) * 70, sp.y - Math.random() * 20, i % 2 ? '#8b5a2b' : '#e1b77e');
-  floatText(sp.x, sp.y - 50, '🦫 OUTPOST DAM BUILT!', '#7fffa0', 22);
+  floatText(sp.x, sp.y - 50, `🦫 DAM ${outposts.length + 1} BUILT! +6 kits of fish`, '#7fffa0', 22);
   shake = Math.max(shake, 6);
   refreshUI(); save();
 }
@@ -679,7 +698,7 @@ function drawBuildGhost() {
   const d = outpostSpot();
   if (canals.has(d.cx + ',' + d.cy)) {
     ctx.strokeStyle = d.ok ? 'rgba(127,255,160,0.7)' : 'rgba(255,138,107,0.6)'; ctx.lineWidth = 2; ctx.setLineDash([3, 8]);
-    ctx.beginPath(); ctx.arc(d.x, d.y, OUT_ZONE, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(d.x, d.y, damZone(1), 0, 7); ctx.stroke(); ctx.setLineDash([]);
   }
 }
 
@@ -845,7 +864,7 @@ function spawnMate() {
   }
   state.mate = { st: 'wild', x: DAM_X + dist, y: DAM_Y + CELL * 3, t: 0 };
 }
-const famRoom = () => popCap(state.lv.dam) - famSize();
+const famRoom = () => popCap() - famSize();
 function updateMate(dt) {
   if (!state.mate) spawnMate();
   const m = state.mate;
@@ -868,13 +887,15 @@ function updateMate(dt) {
       m.a = Math.atan2(dy, dx); moveCollide(m, m.x + dx / d * sp * dt, m.y + dy / d * sp * dt, 12);
       m.moving = true; m.walk += dt * sp * 0.08;
     }
-    if (Math.hypot(m.x - DAM_X, m.y - DAM_Y) < damZone() - 10) {
-      m.st = 'nest'; m.t = 0;
-      floatText(DAM_X, DAM_Y - 60, '🪺 She\'s nesting! Kits in a day', '#ff9ecf', 20);
+    const home = damAt(m.x, m.y);
+    if (home && Math.hypot(m.x - home.x, m.y - home.y) < home.r - 10) {
+      m.st = 'nest'; m.t = 0; m.nx = home.x + 84; m.ny = home.y + 36;
+      floatText(home.x, home.y - 60, '🪺 She\'s nesting! Kits in a day', '#ff9ecf', 20);
       save();
     }
   } else if (m.st === 'nest') {
-    const hx = DAM_X + 84, hy = DAM_Y + 36, dx = hx - m.x, dy = hy - m.y, d = Math.hypot(dx, dy);
+    if (m.nx === undefined) { const nd = nearestDam(m.x, m.y); m.nx = nd.x + 84; m.ny = nd.y + 36; }
+    const hx = m.nx, hy = m.ny, dx = hx - m.x, dy = hy - m.y, d = Math.hypot(dx, dy);
     if (d > 4) { const sp = Math.min(d / dt, 120); m.a = Math.atan2(dy, dx); m.x += dx / d * sp * dt; m.y += dy / d * sp * dt; m.moving = true; m.walk += dt * 10; }
     if (famRoom() >= 2) m.t += dt;
     else if (now - (m.nag || -9) > 8 && pd < 400) { m.nag = now; floatText(m.x, m.y - 40, '🐟 Not enough fish! Grow the dam', '#7fd3ff', 15); }
@@ -896,7 +917,7 @@ function birth(m) {
 function updateLeavers(dt) {
   for (let i = leavers.length - 1; i >= 0; i--) {
     const l = leavers[i]; l.t += dt;
-    const ang = Math.atan2(l.y - DAM_Y, l.x - DAM_X); l.a = ang;
+    const nd = nearestDam(l.x, l.y), ang = Math.atan2(l.y - nd.y, l.x - nd.x); l.a = ang;
     l.x += Math.cos(ang) * 130 * dt; l.y += Math.sin(ang) * 130 * dt; l.walk += dt * 10;
     if (l.t > 4) leavers.splice(i, 1);
   }
@@ -928,8 +949,9 @@ function updateWolves(dt) {
       } else {
         // nobody to eat: prowl around the edge of the dam's safe zone
         w.orbit += dt * 0.35;
-        const ox = DAM_X + Math.cos(w.orbit) * (zone + 90), oy = DAM_Y + Math.sin(w.orbit) * (zone + 90);
-        const nearDam = Math.hypot(player.x - DAM_X, player.y - DAM_Y) < zone + 600;
+        const pd = nearestDam(player.x, player.y);
+        const ox = pd.x + Math.cos(w.orbit) * (pd.r + 90), oy = pd.y + Math.sin(w.orbit) * (pd.r + 90);
+        const nearDam = Math.hypot(player.x - pd.x, player.y - pd.y) < pd.r + 600;
         tx = nearDam ? ox : player.x; ty = nearDam ? oy : player.y;
         sp = WOLF_SPEED * 0.6;
       }
@@ -1099,7 +1121,8 @@ function update(dt) {
     if (b.down || state.buddyMode === 'sleep' || b.job === 'idle') {
       // go home to the dam: knocked-out kits rest until morning, sleeping/unassigned ones until given work
       const idx = buddies.indexOf(b), ang = idx * 2.4 + 0.6, rr = 20 + (idx % 4) * 13;
-      const hx = DAM_X + Math.cos(ang) * rr * 1.4, hy = DAM_Y + 8 + Math.sin(ang) * rr * 0.6;
+      const hd = nearestDam(b.x, b.y);
+      const hx = hd.x + Math.cos(ang) * rr * 1.4, hy = hd.y + 8 + Math.sin(ang) * rr * 0.6;
       const dx = hx - b.x, dy = hy - b.y, d = Math.hypot(dx, dy);
       b.moving = d > 6;
       b.target = null;
@@ -1545,13 +1568,17 @@ function draw() {
       }
     }
   }
-  // pond behind the dam
-  const pr = pondR();
-  if (pr > 0) {
+  // a pond behind every dam
+  const nearDams = allDams().filter(d => Math.abs(d.x - player.x) < VW() + 900 && Math.abs(d.y - player.y) < VH() + 900);
+  for (const d of nearDams) {
+    const pr = pondR(d.lv);
+    if (pr <= 0) continue;
+    const rot = Math.atan2(d.pd[1], d.pd[0]) + Math.PI / 2;
+    const px = d.x + d.pd[0] * pr * CELL, py = d.y + d.pd[1] * pr * CELL;
     ctx.fillStyle = '#c9b27a';
-    ctx.beginPath(); ctx.ellipse(0.5 * CELL, (-pr + 0.5) * CELL, (pr * 1.4 + 1.5) * CELL + 7, (pr + 0.5) * CELL + 7, 0, Math.PI, 0); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(px, py, (pr * 1.4 + 1.5) * CELL + 7, (pr + 0.5) * CELL + 7, rot, Math.PI, 0); ctx.fill();
     ctx.fillStyle = '#3683b8';
-    ctx.beginPath(); ctx.ellipse(0.5 * CELL, (-pr + 0.5) * CELL, (pr * 1.4 + 1.5) * CELL, (pr + 0.5) * CELL, 0, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(px, py, (pr * 1.4 + 1.5) * CELL, (pr + 0.5) * CELL, rot, 0, 7); ctx.fill();
   }
   // shimmer
   ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 2;
@@ -1560,8 +1587,7 @@ function draw() {
     const x = (riverXf(cy) + 0.5 + (hash(1, cy, 6) - 0.5) * 2) * CELL, y = (cy + ph / 3) * CELL;
     ctx.beginPath(); ctx.moveTo(x - 8, y); ctx.lineTo(x + 8, y); ctx.stroke();
   }
-  drawDam();
-  for (const o of outposts) if (Math.abs(o.x - player.x) < VW() + 300 && Math.abs(o.y - player.y) < VH() + 300) drawOutpost(o);
+  for (const d of nearDams) drawDam(d);
 
   // stumps
   for (let cy = c0y; cy <= c1y; cy++) for (let cx = c0x; cx <= c1x; cx++) {
@@ -1661,7 +1687,7 @@ function draw() {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const leadingHer = state.mate && state.mate.st === 'follow';
   // leading her home points at the main dam (that's where she nests); otherwise the nearest drop-off
-  const tgt = leadingHer ? { x: DAM_X, y: DAM_Y } : nearestDam(player.x, player.y);
+  const tgt = nearestDam(player.x, player.y);
   edgeArrow(tgt.x, tgt.y, isFull() || leadingHer ? '#ff8a6b' : '#7fd3ff', 'DAM', isFull() || leadingHer, 1);
   if (state.mate && state.mate.st === 'wild') edgeArrow(state.mate.x, state.mate.y, '#ff6fb0', '♀', false, 0.8);
 }
@@ -1684,16 +1710,17 @@ function edgeArrow(wx, wy, col, name, urgent, size) {
 // ---------- buddy command buttons at the dam ----------
 const ICON_R = 20;
 function buddyIcons() {
-  return [
-    { mode: 'sleep', x: DAM_X - 30, y: DAM_Y + 66, ic: '💤', lbl: 'SLEEP' },
-    { mode: 'work',  x: DAM_X + 30, y: DAM_Y + 66, ic: '🪓', lbl: 'WORK' },
-  ];
+  const out = [];
+  for (const d of allDams()) out.push(
+    { mode: 'sleep', x: d.x - 30, y: d.y + 66, ic: '💤', lbl: 'SLEEP' },
+    { mode: 'work',  x: d.x + 30, y: d.y + 66, ic: '🪓', lbl: 'WORK' });
+  return out;
 }
 function setBuddyMode(mode) {
   if (state.buddyMode === mode) return;
   state.buddyMode = mode;
   for (const b of buddies) b.target = null;
-  floatText(DAM_X, DAM_Y + 20, mode === 'sleep' ? 'Family: nap time 💤' : 'Family: back to work! 🪓', mode === 'sleep' ? '#c9d6ff' : '#fff3a0', 16);
+  floatText(player.x, player.y - 40, mode === 'sleep' ? 'Family: nap time 💤' : 'Family: back to work! 🪓', mode === 'sleep' ? '#c9d6ff' : '#fff3a0', 16);
   save();
 }
 function iconAt(sx, sy) {
@@ -1753,11 +1780,13 @@ function drawNight(camX, camY) {
   for (const w of wolves) drawWolfEyes(w, dk);
 }
 
-function drawDam() {
-  const L = state.lv.dam;
+function drawDam(d) {
+  const L = d.lv;
   const rows = Math.min(14, 1 + Math.floor(Math.sqrt(L) * 2));
-  const width = damWidth();
-  const cx = 0.5 * CELL, baseY = 0.5 * CELL + 14;
+  const width = damWidth(L);
+  // logs lie across the water: drawn in the dam's own frame, rotated so the pond is "up"
+  ctx.save(); ctx.translate(d.x, d.y); ctx.rotate(Math.atan2(d.pd[1], d.pd[0]) + Math.PI / 2);
+  const cx = 0, baseY = 14;
   for (let r = 0; r < rows; r++) {
     const w = width * (1 - r * 0.03);
     const n = Math.max(3, Math.round(w / 34));
@@ -1773,12 +1802,13 @@ function drawDam() {
       ctx.restore();
     }
   }
-  drawZoneRing(DAM_X, DAM_Y, damZone());
+  ctx.restore();
+  drawZoneRing(d.x, d.y, d.r);
   if (L > 0) {
     ctx.font = '900 14px Trebuchet MS, sans-serif'; ctx.textAlign = 'center';
     ctx.lineWidth = 4; ctx.strokeStyle = '#3b2412';
-    const s = `THE DAM · LV ${L}`;
-    ctx.strokeText(s, cx, baseY + 26); ctx.fillStyle = '#ffd98a'; ctx.fillText(s, cx, baseY + 26);
+    const s = `${d.main ? 'THE DAM' : 'DAM ' + d.n} · LV ${L}`;
+    ctx.strokeText(s, d.x, d.y + 40); ctx.fillStyle = '#ffd98a'; ctx.fillText(s, d.x, d.y + 40);
   }
 }
 
@@ -1798,26 +1828,6 @@ function drawZoneRing(x, y, r) {
     ctx.strokeText(lbl, x, y - r - 8); ctx.fillStyle = '#7fffa0'; ctx.fillText(lbl, x, y - r - 8);
   }
 }
-// an outpost: a small level-1 dam of logs across the canal
-function drawOutpost(o) {
-  // lay the logs across the canal: perpendicular to the way the water flows through this cell
-  const horiz = isWater(o.cx - 1, o.cy) || isWater(o.cx + 1, o.cy);
-  const vert = isWater(o.cx, o.cy - 1) || isWater(o.cx, o.cy + 1);
-  const across = vert && !horiz ? 0 : horiz && !vert ? Math.PI / 2 : 0;
-  ctx.save(); ctx.translate(o.x, o.y); ctx.rotate(across);
-  for (let r = 0; r < 3; r++) for (let i = 0; i < 3; i++) {
-    const lx = (i - 1) * 30 + (r % 2 ? 6 : -6), ly = 8 - r * 7;
-    ctx.save(); ctx.translate(lx, ly); ctx.rotate((hash(o.cx * 7 + i, o.cy + r, 21) - 0.5) * 0.5);
-    ctx.fillStyle = r % 2 ? '#7a4b25' : '#8b5a2b'; ctx.fillRect(-18, -4, 36, 8);
-    ctx.fillStyle = '#e1b77e'; ctx.beginPath(); ctx.ellipse(18, 0, 2.5, 4, 0, 0, 7); ctx.fill();
-    ctx.restore();
-  }
-  ctx.restore();
-  drawZoneRing(o.x, o.y, OUT_ZONE);
-  ctx.font = '900 13px Trebuchet MS, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 4; ctx.strokeStyle = '#3b2412';
-  ctx.strokeText('OUTPOST DAM', o.x, o.y + 38); ctx.fillStyle = '#ffd98a'; ctx.fillText('OUTPOST DAM', o.x, o.y + 38);
-}
-
 function drawJoystick() {
   if (!pointer || !pointer.touch) return;
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
