@@ -21,6 +21,7 @@
   #ring.dusk { animation: pulse .7s infinite alternate; }
   @keyframes pulse { to { transform: scale(1.1); } }
   #wood { font-size: 34px; font-weight: 900; letter-spacing: 1px; line-height: 1; }
+  #tally { font-size: 12px; font-weight: 800; opacity: .85; margin-top: 1px; }
   #trees { font-size: 14px; font-weight: 800; opacity: .95; margin-top: 2px; }
   .bar { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 13px; }
   .bar:first-of-type { margin-top: 7px; }
@@ -193,7 +194,7 @@
 <div id="hud">
   <div id="top">
     <svg id="ring" viewBox="0 0 46 46"><circle class="bg" cx="23" cy="23" r="19"/><circle class="arc" id="ringArc" cx="23" cy="23" r="19"/><text id="ringIc" x="23" y="24">☀️</text></svg>
-    <div><div id="wood">🪵 0</div><div id="trees"><span id="treeN">🌲 0</span> · <span id="famHud">🦫 0/2</span></div></div>
+    <div><div id="wood">🪵 0</div><div id="trees"><span id="treeN">🌲 0</span> · <span id="famHud">🦫 0/2</span></div><div id="tally">☠️ 0 killed · 🪦 0 lost</div></div>
   </div>
   <div class="bar" id="hp" title="Health"><span>❤️</span><div class="track"><div class="fill" id="hpFill"></div></div></div>
   <div class="bar" id="carry" title="Carrying"><span>🎒</span><div class="track"><div class="fill" id="carryFill"></div></div></div>
@@ -245,6 +246,6 @@
     <li class="desk">Keys: Q/E worker/warrior · R/T/Y truck/harvester/war wagon out or park · G gear · M map · B build · C canal · V dam · N nursery · X demolition · 1–9 buy</li>
   </ul>
 </div>
-<script src="game.js?v=1797118468"></script>
+<script src="game.js?v=1797119074"></script>
 </body>
 </html>

@@ -643,7 +643,8 @@ const state = {
   wood: 0, carry: 0, total: 0, felledCount: 0, hp: 100, cycle: 0, buddyMode: 'work',
   lv: { teeth: 0, carry: 0, jaw: 0, speed: 0, spear: 0, kteeth: 0, kcarry: 0, timber: 0, dam: 0 },
   vsize: { trucker: 0, harvester: 0, gunner: 0 }, // vehicle size (0 = not built yet, up to VEH_SIZE_MAX)
-  vlv: { trucker: 0, harvester: 0, gunner: 0 },  // vehicle upgrade levels
+  vlv: { trucker: 0, harvester: 0, gunner: 0 },
+  kills: 0, lost: 0,                  // running tallies: enemies killed, beavers lost  // vehicle upgrade levels
   gear: Array(10).fill(0),
   day: 0,      // days survived (storms come every STORM_EVERY)
   storm: null, // { k: 'N'|'E'|'S'|'W', t: seconds left }
@@ -828,6 +829,7 @@ function load() {
     if (Array.isArray(s.vh)) { const [a, b, c, d] = s.vh; state.vsize.trucker = Math.min(VEH_SIZE_MAX, a | 0); state.vsize.harvester = Math.min(VEH_SIZE_MAX, b | 0); /* older saves: vehicles owned → size */ state.vlv.trucker = Math.min(VEH_MAX, c | 0); state.vlv.harvester = Math.min(VEH_MAX, d | 0); state.vsize.gunner = Math.min(1, s.vh[4] | 0); state.vlv.gunner = Math.min(WW_MAX - 1, s.vh[5] | 0); }
     if (Array.isArray(s.g)) s.g.forEach((l, i) => { if (i < state.gear.length) state.gear[i] = Math.max(0, Math.min(GEAR_MAX, l | 0)); }); // warrior gear (saves before gear have none)
     state.day = s.dy | 0;
+    state.kills = s.kk | 0; state.lost = s.kl | 0; // saves before the tallies start at 0
     if (Array.isArray(s.st) && 'NESW'.includes(s.st[0]) && s.st[1] > 0) state.storm = { k: s.st[0], t: Math.min(CYCLE, s.st[1]) };
     if (Array.isArray(s.eq)) { state.equip.armor = s.eq[0]; state.equip.weapon = s.eq[1]; }
     else if (state.lv.buddy) state.fam.worker = state.lv.buddy; // old saves: bought buddies become workers
@@ -848,7 +850,7 @@ function save() {
   const r = n => Math.round(n * 100) / 100;
   setCookie('db_save', encodeURIComponent(JSON.stringify({
     wood: r(state.wood), carry: r(state.carry), total: r(state.total), felledCount: state.felledCount,
-    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates, kv: 1, dy: state.day, st: state.storm ? [state.storm.k, Math.round(state.storm.t)] : 0, g: state.gear, eq: [state.equip.armor, state.equip.weapon], vh: [state.vsize.trucker, state.vsize.harvester, state.vlv.trucker, state.vlv.harvester, state.vsize.gunner, state.vlv.gunner],
+    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates, kv: 1, dy: state.day, kk: state.kills, kl: state.lost, st: state.storm ? [state.storm.k, Math.round(state.storm.t)] : 0, g: state.gear, eq: [state.equip.armor, state.equip.weapon], vh: [state.vsize.trucker, state.vsize.harvester, state.vlv.trucker, state.vlv.harvester, state.vsize.gunner, state.vlv.gunner],
     fem: state.females.map(f => [['wild', 'follow', 'nest'].indexOf(f.st), Math.round(f.x), Math.round(f.y), Math.round(f.t || 0)]), px: Math.round(state.px), py: Math.round(state.py),
   })));
   if (buildDirty || nurseries.length) { // nurseries tick, so their progress is written every save
@@ -1341,6 +1343,7 @@ function refreshUI() {
   if (state.fam.idle) note = `🍼 ${state.fam.idle} kit${state.fam.idle > 1 ? 's' : ''} need a job! · ` + note;
   $('famNote').textContent = note;
   $trees.textContent = '🌲 ' + state.felledCount.toLocaleString();
+  refreshTally();
   // day/night ring drains through the current phase
   const night = isNight();
   const phaseLeft = night ? CYCLE - state.cycle : DAY_LEN - state.cycle;
@@ -1605,7 +1608,7 @@ function boom(b) {
   for (const z of zombies.slice()) if (near(z)) hitZombie(z, 120, b);
   for (const h of hunters.slice()) if (near(h)) hitHunter(h, 120, player);
   for (const e of eagles.slice()) if (e.alt < 0.5 && near(e)) hitEagle(e, 120, b);
-  for (let i = wasps.length - 1; i >= 0; i--) if (near(wasps[i], BLAST_R * 1.5)) wasps.splice(i, 1);
+  for (let i = wasps.length - 1; i >= 0; i--) if (near(wasps[i], BLAST_R * 1.5)) { wasps.splice(i, 1); tally(); }
   for (const t of beaverTargets()) if (near(t)) hurtBeaver(t, 30);
   refreshUI(); save();
 }
@@ -1806,9 +1809,12 @@ function hurtTruck(t, amt) {
 }
 // Kits die for good: the family shrinks and only a new female can replace them.
 const graves = [];
+// running tallies in the HUD (saved as kk / kl)
+function tally() { state.kills++; refreshTally(); }
+function refreshTally() { const el = document.getElementById('tally'); if (el) el.textContent = `☠️ ${state.kills.toLocaleString()} killed · 🪦 ${state.lost.toLocaleString()} lost`; }
 function killKit(b, quiet) {
   const i = buddies.indexOf(b); if (i < 0) return;
-  buddies.splice(i, 1);
+  buddies.splice(i, 1); state.lost++; refreshTally();
   state.fam[b.job] = Math.max(0, state.fam[b.job] - 1);
   graves.push({ x: b.x, y: b.y, t0: now });
   if (!quiet) floatText(b.x, b.y - 44, '💀 ' + (b.job === 'warrior' ? 'warrior' : b.job === 'worker' ? 'worker' : 'kit') + ' lost!', '#ff5a4a', 18);
@@ -1902,7 +1908,7 @@ function hitEagle(e, amt, from) {
   for (let i = 0; i < 4; i++) chip(e.x, e.y - 10, i % 2 ? '#5a3b1f' : '#f2eee0');
   if (e.st !== 'climb') { e.st = 'climb'; e.t = 0.4; }
   if (e.hp > 0) return;
-  eagles.splice(eagles.indexOf(e), 1);
+  eagles.splice(eagles.indexOf(e), 1); tally();
   deadEagles.set(e.key, now);
   for (let i = 0; i < 18; i++) chip(e.x + (Math.random() - .5) * 40, e.y - Math.random() * 20, i % 3 ? '#5a3b1f' : '#f2eee0');
   floatText(e.x, e.y - 50, '🦅 EAGLE DOWN!', '#ffe08a', 22);
@@ -1916,7 +1922,7 @@ function hitWolf(w, amt, from) {
   floatText(w.x, w.y - 30, '-' + fmt(amt), '#ffd0a0', 14);
   for (let i = 0; i < 3; i++) chip(w.x, w.y - 8, '#7a7e88');
   if (w.hp > 0) return;
-  wolves.splice(wolves.indexOf(w), 1);
+  wolves.splice(wolves.indexOf(w), 1); tally();
   for (let i = 0; i < 14; i++) chip(w.x + (Math.random() - .5) * 30, w.y - Math.random() * 14, i % 2 ? '#7a7e88' : '#d8dae0');
   floatText(w.x, w.y - 44, '🐺 WOLF DOWN!', '#ffe08a', 20);
   shake = Math.max(shake, 5);
@@ -2047,7 +2053,7 @@ function hitHunter(h, amt, from) {
   if (h.st !== 'aim' && h.st !== 'reload') alertCamp(h, from);
   else if (h.st === 'reload') h.target = from; // turn on whoever is spearing them
   if (h.hp > 0) return;
-  hunters.splice(hunters.indexOf(h), 1);
+  hunters.splice(hunters.indexOf(h), 1); tally();
   h.camp.hunters.splice(h.camp.hunters.indexOf(h), 1);
   if (!h.camp.hunters.length) razeCamp(h.camp);
   for (let i = 0; i < 16; i++) chip(h.x + (Math.random() - .5) * 30, h.y - Math.random() * 20, i % 2 ? '#4b5a32' : '#e07a1f');
@@ -2195,7 +2201,7 @@ function warriorAI(b, dt) {
       && (kind === 'wasp' || !(foe.guardT > now))) { // no gang-jabbing: one jab per FOE_GUARD per foe
     b.jabCd = JAB_CD * (1 - 0.04 * gearLv('boots')); b.jab = 1;
     if (kind !== 'wasp') foe.guardT = now + FOE_GUARD;
-    if (kind === 'wasp') { wasps.splice(wasps.indexOf(foe), 1); floatText(foe.x, foe.y - 10, 'splat!', '#ffe14d', 13); }
+    if (kind === 'wasp') { wasps.splice(wasps.indexOf(foe), 1); tally(); floatText(foe.x, foe.y - 10, 'splat!', '#ffe14d', 13); }
     else {
       const dmgNow = jabDmg(), torch = gearLv('torch');
       const struck = [foe];
@@ -2306,7 +2312,7 @@ function hitZombie(z, amt, from) {
   floatText(z.x, z.y - 32, '-' + fmt(amt), '#d4f5a8', 13);
   for (let i = 0; i < 2; i++) chip(z.x, z.y - 8, '#6f8a5a');
   if (z.hp > 0) return;
-  zombies.splice(zombies.indexOf(z), 1);
+  zombies.splice(zombies.indexOf(z), 1); tally();
   for (let i = 0; i < 12; i++) chip(z.x + (Math.random() - .5) * 26, z.y - Math.random() * 14, i % 2 ? '#6f8a5a' : '#4a5a3a');
   if (Math.random() < 0.4) floatText(z.x, z.y - 44, '🧟 down!', '#d4f5a8', 15);
   if (z.night && !zombies.some(o => o.night) && isNight()) floatText(player.x, player.y - 90, '🗡️ The horde is beaten!', '#fff3a0', 22);
@@ -2568,7 +2574,7 @@ function hitBeast(e, amt, from) {
   floatText(e.x, e.y - 34, '-' + fmt(amt), '#ffd0a0', 13);
   for (let i = 0; i < 2; i++) chip(e.x, e.y - 8, e.kind === 'gator' ? '#4f6b3a' : '#6b4a2a');
   if (e.hp > 0) return;
-  beasts.splice(beasts.indexOf(e), 1);
+  beasts.splice(beasts.indexOf(e), 1); tally();
   if (e.hold) release(e);
   for (let i = 0; i < 14; i++) chip(e.x + (Math.random() - .5) * 30, e.y - Math.random() * 14, i % 2 ? '#8b5a2b' : '#4a2c14');
   if (e.loot > 0) {

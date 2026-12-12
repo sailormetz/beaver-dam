@@ -5,6 +5,7 @@ A stupid, mindless 2D web game: you are a beaver chomping an infinite forest, ha
 Play: https://sailormetz.github.io/beaver-dam/
 
 - Desktop: WASD / arrows, 1-9 to buy upgrades, Q / E to make a kit a worker / warrior, R / T / Y to send out or park the truck / harvester / war wagon, U (or Esc to close) for the upgrades panel, B for the build menu (C toggles canal digging, V new dam, X demolition). Tap the little ? in the bottom-right corner for help.
+- 📊 **Tallies**: under the tree and family counts, the HUD keeps a running count of ☠️ enemies killed (wolves, zombies, hunters, eagles, storm beasts and wasps, by anyone: you, warriors, gear, vehicles or explosions) and 🪦 beavers lost (every kit that dies, including crews in a wrecked vehicle). They're saved with your game.
 - 🗺️ **Map**: the round dam button above the ? (or M) opens a big overhead map: the river, your canals and ponds, every dam with its level, cliffs, and where the forest still stands versus where you've cleared it. Drag to pan, pinch (or scroll) or use −/+ to zoom, 🎯 to jump back to yourself. The game pauses while it's open.
 - Phone: hold & drag anywhere to steer
 - The fuller your pouch, the slower you waddle (up to -45% when full; Thicc Tail lowers that to a -30% floor).
