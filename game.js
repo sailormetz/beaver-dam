@@ -7,11 +7,32 @@ const ctx = cv.getContext('2d');
 let W = 0, H = 0, DPR = 1;
 function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, 2);
-  W = window.innerWidth; H = window.innerHeight;
+  // the layout viewport: unlike innerWidth it doesn't shrink if the browser ever zooms the page
+  W = document.documentElement.clientWidth || window.innerWidth; H = document.documentElement.clientHeight || window.innerHeight;
   cv.width = W * DPR; cv.height = H * DPR;
   cv.style.width = W + 'px'; cv.style.height = H + 'px';
 }
 window.addEventListener('resize', resize); resize();
+// Phones: stray taps must never zoom or scroll the page. CSS (touch-action, the viewport tag) covers
+// most browsers; iOS Safari ignores user-scalable=no, so block its pinch and double-tap gestures here too.
+const noZoom = e => e.preventDefault();
+for (const ev of ['gesturestart', 'gesturechange', 'gestureend', 'dblclick']) document.addEventListener(ev, noZoom, { passive: false });
+document.addEventListener('touchmove', e => { if (e.touches.length > 1 || (e.scale && e.scale !== 1)) e.preventDefault(); }, { passive: false });
+let lastTouchEnd = 0;
+document.addEventListener('touchend', e => {
+  // a second tap within 300ms is iOS's double-tap zoom; keep buttons working by clicking them ourselves
+  const t = performance.now();
+  if (t - lastTouchEnd < 300 && e.cancelable) { e.preventDefault(); const b = e.target.closest && e.target.closest('button'); if (b && !b.disabled) b.click(); }
+  lastTouchEnd = t;
+}, { passive: false });
+// if the page got zoomed anyway (an older browser), snap it back by re-applying the viewport tag
+if (window.visualViewport) visualViewport.addEventListener('resize', () => {
+  if (visualViewport.scale > 1.01) {
+    const m = document.querySelector('meta[name=viewport]'), c = m.content;
+    m.content = c + ', maximum-scale=1.0'; setTimeout(() => { m.content = c; }, 50);
+  }
+  resize();
+});
 
 // ---------- world ----------
 const CELL = 56;

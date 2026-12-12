@@ -18,6 +18,7 @@ A "stupid, mindless" 2D browser game: a beaver chomps an infinite procedural for
 - `?reset` wipes the save (cookies and localStorage) and starts a fresh game.
 - `window.__beaver` is a debug hook. It exposes `state`, `player`, `buy`, `UPS`, `buddies`, `wolves`, `eagles`, `wasps`, `canals`, `outposts`, `assign`, `placeOutpost`, `canalSpot`, `outpostSpot`, `damAt`, `inSafeZone`, `eagleTerritory`, `treeAt`, `biome`, `terrain` and more. Tests are done by driving this from the browser console: teleport `player.x/y`, set `state.wood`, set `state.cycle` (≥60 is night), push fake `buddies`, and so on.
 - The game saves on `beforeunload`, so a cookie you write by hand gets overwritten on reload. Use `?reset` or edit `state` live instead.
+- **No page zoom on phones:** the viewport tag, `touch-action: manipulation` on everything (`none` on canvases) and `body { position: fixed }` stop browser zoom and scroll. `game.js` also blocks iOS `gesture*` events, multi-touch `touchmove` and fast double taps (it clicks the button itself, so a quick double tap still counts twice), and snaps back if `visualViewport.scale` > 1. `resize()` sizes from `documentElement.clientWidth/Height`, not `innerWidth`. Keep new UI inside these rules.
 - Check phones at 375×812: touch uses a floating joystick, and the panel and build menu share the bottom of the screen.
 
 ## Deploying

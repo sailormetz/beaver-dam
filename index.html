@@ -2,11 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
 <title>Dam Beaver</title>
 <style>
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #2d5a27; font-family: "Trebuchet MS", system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
+  * { box-sizing: border-box; touch-action: manipulation; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; background: #2d5a27; font-family: "Trebuchet MS", system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
+  body { position: fixed; inset: 0; } /* nothing can scroll or bounce the page */
   canvas { display: block; touch-action: none; }
   #hud { position: fixed; top: 12px; left: 12px; color: #fff8e6; text-shadow: 0 2px 0 #3b2412, 0 0 6px #0008; pointer-events: none; }
   #top { display: flex; align-items: center; gap: 8px; }
@@ -144,6 +145,6 @@
     <li class="desk">Keys: Q/E/R/T worker/warrior/trucker/harvester · M map · B build · C canal · V dam · X demolition · 1–9 buy</li>
   </ul>
 </div>
-<script src="game.js?v=1797111222"></script>
+<script src="game.js?v=1797111325"></script>
 </body>
 </html>
