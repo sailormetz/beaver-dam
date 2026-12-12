@@ -35,12 +35,12 @@ Run `git commit` then `git push` to `main`. Pages updates in about a minute.
 
 ## Saving (do not break players' saves)
 
-- **Cookie `db_save`**: URI-encoded JSON of `wood, carry, total, felledCount, lv{teeth,carry,jaw,speed,spear,timber,dam}, hp, cycle, buddyMode, fam{idle,worker,warrior}, mates, mate{st,x,y,t}, px, py`. Keep it small, because cookies ride along on every request.
+- **Cookie `db_save`**: URI-encoded JSON of `wood, carry, total, felledCount, lv{teeth,carry,jaw,speed,spear,kteeth,kcarry,timber,dam}, hp, cycle, buddyMode, fam{idle,worker,warrior}, mates, mate{st,x,y,t}, px, py`. Keep it small, because cookies ride along on every request.
 - **localStorage `db_forest`**: the felled-tree map, one 256-bit bitmap per 16×16-cell chunk, base64-encoded (`encodeFelled`/`decodeFelled`). Felled trees never grow back.
 - **localStorage `db_build`**: `{c: ['cx,cy', ...] canal cells, d: [[cx,cy,lv,pdx,pdy], ...] built dams}`. It's written only when `buildDirty` is set.
 - **Cookie `db_build_open`**: whether the build menu is open.
 - **When to save**: every 4s, plus `beforeunload`, `pagehide` and `visibilitychange`.
-- **Migrations live in `load()`**: old `lv.buddy` becomes workers, the legacy `db_felled` cookie and the `dambeaver` localStorage key are read, and old `db_build` dams without a level load as Lv1. Always add a migration when renaming or removing saved fields.
+- **Migrations live in `load()`**: old `lv.buddy` becomes workers, the legacy `db_felled` cookie and the `dambeaver` localStorage key are read, old `db_build` dams without a level load as Lv1, and saves without `lv.kteeth` start it at `lv.teeth` (workers used to chomp with the player's teeth). Always add a migration when renaming or removing saved fields.
 
 ## World model
 
@@ -58,7 +58,7 @@ Run `git commit` then `git push` to `main`. Pages updates in about a minute.
   - The weight slowdown runs up to −45% at a full pouch, and Thicc Tail lowers it toward −30%.
 - **Wood:** felling adds to `state.carry` up to `cap()`, and the excess spills. Entering any dam's ring deposits it into `state.wood` (the stash) × `damMult(dam lv)`. Upgrades and builds are paid from the stash.
 - **Upgrades (`UPS`):**
-  - The panel shows teeth, carry, jaw, speed, spear, timber and dam.
+  - The panel shows teeth, carry, jaw, speed, spear, kteeth, kcarry, timber and dam (hotkeys 1–9).
   - Price is `cost(u, l) = ceil(base × g^l)`.
   - **"Grow the Dam" acts on the dam you're standing in** (`curDam()`/`lvOf(u)`). The home dam's level is `state.lv.dam`, and a built dam's level is `outposts[i].lv`.
   - The panel (`#panel`) can only be open inside a safe zone. It opens from the 🛠️ button under each dam or with U, and `refreshUI` closes it when you leave the ring.
@@ -71,7 +71,7 @@ Run `git commit` then `git push` to `main`. Pages updates in about a minute.
   - **New dam** (V) goes on the nearest dug canal cell, ≥12 cells from other dams, and costs 2000 × 1.8^n.
 - **Family:**
   - Kits are counted by job in `state.fam` and live as objects in `buddies` (rebuilt by `syncBuddies`).
-  - Jobs: `idle` rests at the nearest dam, `worker` chomps trees near the player, `warrior` runs `warriorAI`. `assign(job, ±1)` moves one kit between jobs.
+  - Jobs: `idle` rests at the nearest dam, `worker` chomps trees near the player into its own `b.carry` (cap `kitCap(lv.kcarry)`, damage `kitDmg(lv.kteeth)`; `damage`/`fell` take a `by` kit so the wood lands in its pouch, TIMBER chains included), then sets `b.hauling` and walks to `nearestDam`; any kit inside a dam ring deposits its pouch × `damMult`. Kit pouches aren't saved, `warrior` runs `warriorAI`. `assign(job, ±1)` moves one kit between jobs.
   - Global `state.buddyMode` is 'work' or 'sleep'; sleep sends everyone home.
   - Kits die permanently. At ≤ `WOUNDED` (50%) HP a kit is `down`: it limps home, stays targetable by wolves and eagles until inside a ring, and returns to work once fully healed. At 0 HP `killKit` removes it from `buddies` and `state.fam` and leaves a fading 🪦 (`graves`, not saved).
 - **Female / births:**

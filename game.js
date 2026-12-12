@@ -210,10 +210,15 @@ const UPS = [
   { id: 'jaw',    ic: '😮', nm: 'Bigger Jaw',    ds: l => `Chomp ${1 + l} → ${2 + l} trees at once`,   base: 40, g: 2.5, max: 6 },
   { id: 'speed',  ic: '💨', nm: 'Zoomies',       ds: l => `Waddle speed +8%`,                           base: 15, g: 1.6, max: 15 },
   { id: 'spear',  ic: '🗡️', nm: 'Sharper Spears', ds: l => `Warrior jab ${fmt(spearDmg(l))} → ${fmt(spearDmg(l + 1))} dmg`, base: 90, g: 1.9, max: 25 },
+  { id: 'kteeth', ic: '🪓', nm: 'Kit Teeth',     ds: l => `Worker chomp ${dmgStr(kitDmg(l))} → ${dmgStr(kitDmg(l + 1))}`, base: 30, g: 1.7, max: 40 },
+  { id: 'kcarry', ic: '🧺', nm: 'Kit Pouches',   ds: l => `Worker carry ${fmt(kitCap(l))} → ${fmt(kitCap(l + 1))}`, base: 40, g: 1.75, max: 40 },
   { id: 'timber', ic: '🌲', nm: 'TIMBER!',       ds: l => `Domino chance ${l * 6}% → ${(l + 1) * 6}%`, base: 80, g: 2.0, max: 8 },
   { id: 'dam',    ic: '🏗️', nm: 'Grow the Dam',  ds: l => `This dam: +6 kits of fish · wood ×${damMult(l).toFixed(1)} → ×${damMult(l + 1).toFixed(1)}`, base: 50, g: 1.55, max: 9999 },
 ];
 const dmg = l => Math.pow(1.4, l);
+// workers have their own teeth and pouch; they haul full loads to the nearest dam themselves
+const kitDmg = l => 0.35 * Math.pow(1.4, l);
+const kitCap = l => Math.round(8 * Math.pow(1.38, l));
 const dmgStr = d => d < 100 ? d.toFixed(1) : fmt(d);
 const damMult = l => 1 + l * 0.2;
 // Family: a bigger dam means a bigger pond, more fish, room for more kits (like AoE houses).
@@ -233,7 +238,7 @@ const cost = (u, l) => Math.ceil(u.base * Math.pow(u.g, l));
 
 const state = {
   wood: 0, carry: 0, total: 0, felledCount: 0, hp: 100, cycle: 0, buddyMode: 'work',
-  lv: { teeth: 0, carry: 0, jaw: 0, speed: 0, spear: 0, timber: 0, dam: 0 },
+  lv: { teeth: 0, carry: 0, jaw: 0, speed: 0, spear: 0, kteeth: 0, kcarry: 0, timber: 0, dam: 0 },
   fam: { idle: 0, worker: 0, warrior: 0 }, // kits by job
   mates: 0,      // females found so far (each one is farther out)
   mate: null,    // { st: 'wild'|'follow'|'nest', x, y, t }
@@ -371,6 +376,8 @@ function load() {
     } catch (e) {}
     if (!s) return;
     Object.assign(state.lv, s.lv || {});
+    // old saves: workers used to chomp with the player's teeth, so start Kit Teeth there
+    if (s.lv && s.lv.kteeth === undefined) state.lv.kteeth = s.lv.teeth || 0;
     if (s.fam) Object.assign(state.fam, s.fam);
     else if (state.lv.buddy) state.fam.worker = state.lv.buddy; // old saves: bought buddies become workers
     delete state.lv.buddy;
@@ -408,7 +415,7 @@ if (isCliff(Math.floor(state.px / CELL), Math.floor(state.py / CELL))) { state.p
 const player = { x: state.px, y: state.py, a: 0, moving: false, chomp: 0, chompT: 0, walk: 0, hp: state.hp };
 const maxHpOf = b => b.job === 'warrior' ? WARRIOR_HP : BUDDY_HP;
 function newKit(job, x, y) {
-  const b = { job, hp: 0, down: false, x, y, a: Math.random() * 7, target: null, chompT: Math.random(), chomp: 0, jab: 0, jabCd: 0, walk: 0, moving: false };
+  const b = { job, hp: 0, down: false, carry: 0, logs: 0, x, y, a: Math.random() * 7, target: null, chompT: Math.random(), chomp: 0, jab: 0, jabCd: 0, walk: 0, moving: false };
   b.hp = maxHpOf(b);
   buddies.push(b);
   return b;
@@ -732,14 +739,14 @@ function nearbyTrees(x, y, rad) {
   return out;
 }
 
-function damage(t, amt, fromX) {
+function damage(t, amt, fromX, by) {
   const T = TYPES[t.t];
   const cur = hp.has(t.key) ? hp.get(t.key) : T.hp;
   const left = cur - amt;
   hitT.set(t.key, now);
   if (hasNest(t)) popNest(t);
   for (let i = 0; i < 2; i++) chip(t.x + (Math.random() - .5) * 10, t.y - 6, '#d9a066');
-  if (left <= 0) fell(t, t.x >= fromX ? 1 : -1);
+  if (left <= 0) fell(t, t.x >= fromX ? 1 : -1, false, by);
   else hp.set(t.key, left);
 }
 
@@ -1125,18 +1132,21 @@ function updateWolves(dt) {
   }
 }
 
-function fell(t, dir, chained) {
+// `by` is the worker kit that felled it (its own pouch), or undefined for the player
+function fell(t, dir, chained, by) {
   if (state.felled.has(t.key)) return;
   state.felled.add(t.key);
   if (hasNest(t)) popNest(t);
   hp.delete(t.key);
   const T = TYPES[t.t];
-  const room = Math.max(0, cap() - state.carry);
+  if (by && !buddies.includes(by)) by = undefined; // died meanwhile: the wood goes to you
+  const room = by ? Math.max(0, kitCap(state.lv.kcarry) - by.carry) : Math.max(0, cap() - state.carry);
   const gain = Math.min(room, T.wood), spilled = T.wood - gain;
-  state.carry += gain; state.felledCount++;
+  if (by) by.carry += gain; else state.carry += gain;
+  state.felledCount++;
   woodWindow.push([now, T.wood]);
-  falling.push({ ...t, dir, t0: now, chained });
-  floatText(t.x, t.y - T.r * 2, '+' + fmt(Math.max(1, gain)) + ' 🎒', chained ? '#ffb347' : '#fff3a0', 16 + t.t * 3);
+  falling.push({ ...t, dir, t0: now, chained, by });
+  floatText(t.x, t.y - T.r * 2, '+' + fmt(Math.max(1, gain)) + (by ? ' 🧺' : ' 🎒'), chained ? '#ffb347' : by ? '#ffe0b0' : '#fff3a0', (by ? 13 : 16) + t.t * 3);
   if (spilled > 0.5) floatText(t.x, t.y - T.r * 2 + 22, fmt(spilled) + ' dropped', '#ff8a6b', 13);
   shake = Math.max(shake, 2 + t.t * 1.5);
 }
@@ -1148,7 +1158,7 @@ function onFallLanded(f) {
   if (Math.random() < state.lv.timber * 0.06) {
     const cand = nearbyTrees(f.x + f.dir * CELL, f.y, CELL * 0.9).filter(t => t.t <= f.t + 1);
     if (cand.length) {
-      fell(cand[0], f.dir, true);
+      fell(cand[0], f.dir, true, f.by);
       if (Math.random() < 0.3) floatText(cand[0].x, cand[0].y - 60, 'TIMBER!', '#ffb347', 20);
     }
   }
@@ -1262,6 +1272,16 @@ function update(dt) {
 
   // family: kits rest at home, workers chomp, warriors fight
   for (const b of buddies) {
+    if (b.carry > 0) {
+      const dd = damAt(b.x, b.y);
+      if (dd) {
+        const paid = b.carry * damMult(dd.lv);
+        state.wood += paid; state.total += paid; b.carry = 0;
+        floatText(b.x, b.y - 36, '+' + fmt(Math.max(1, paid)) + ' 🪵', '#7fffa0', 15);
+        for (let i = 0; i < 6; i++) chip(b.x + (Math.random() - .5) * 20, b.y - 6, i % 2 ? '#8b5a2b' : '#e1b77e');
+      }
+    }
+    b.logs = !(b.carry > 0) ? 0 : Math.max(1, Math.ceil(Math.min(1, b.carry / kitCap(state.lv.kcarry)) * 4));
     const MX = maxHpOf(b);
     b.chomp = Math.max(0, b.chomp - dt * 5); b.jab = Math.max(0, b.jab - dt * 4); b.jabCd -= dt;
     if (inSafeZone(b.x, b.y)) b.hp = Math.min(MX, b.hp + 25 * dt);
@@ -1279,7 +1299,19 @@ function update(dt) {
     }
     if (b.job === 'warrior') { warriorAI(b, dt); continue; }
     const fromP = Math.hypot(b.x - player.x, b.y - player.y);
-    if (fromP > 700) { b.x = player.x + (Math.random() - .5) * 200; b.y = player.y + (Math.random() - .5) * 200; b.target = null; }
+    const kcap = kitCap(state.lv.kcarry), load = Math.min(1, (b.carry || 0) / kcap);
+    const heavy = 1 - 0.3 * Math.pow(load, 1.3); // full pouch: -30% speed
+    // full pouch: waddle to the nearest dam on its own and stash it (deposit happens in kitDeposit)
+    if (b.carry >= kcap - 0.001 || (b.hauling && b.carry > 0)) {
+      if (!b.hauling) { b.hauling = true; b.target = null; floatText(b.x, b.y - 34, '🧺 full! hauling home', '#ffe0b0', 12); }
+      const hd = nearestDam(b.x, b.y), dx = hd.x - b.x, dy = hd.y - b.y, d = Math.hypot(dx, dy);
+      const sp = Math.min(d / dt, 150 * Math.pow(1.05, state.lv.speed) * heavy * swim(b.x, b.y));
+      b.a = Math.atan2(dy, dx); b.x += dx / d * sp * dt; b.y += dy / d * sp * dt; b.moving = true; b.walk += dt * sp * 0.08; cliffPush(b, 12);
+      continue;
+    }
+    b.hauling = false;
+    // far behind (you fainted, or ran off): catch up fast instead of teleporting, so hauls take real time
+    if (fromP > 2400) { b.x = player.x + (Math.random() - .5) * 200; b.y = player.y + (Math.random() - .5) * 200; b.target = null; }
     if (b.target && state.felled.has(b.target.key)) b.target = null;
     if (!b.target) {
       const opts = nearbyTrees(player.x, player.y, 320).filter(t => !buddies.some(o => o !== b && o.job === 'worker' && o.target && o.target.key === t.key));
@@ -1294,7 +1326,7 @@ function update(dt) {
       b.a = Math.atan2(dy, dx);
       const want = TYPES[b.target.t].r * 0.4 + 18;
       if (d > want) {
-        const sp = 150 * Math.pow(1.05, state.lv.speed) * (fromP > 350 ? 1.8 : 1);
+        const sp = 150 * Math.pow(1.05, state.lv.speed) * (fromP > 350 ? 1.8 : 1) * heavy;
         const gsp = sp * swim(b.x, b.y);
         b.x += dx / d * gsp * dt; b.y += dy / d * gsp * dt; b.moving = true; b.walk += dt * gsp * 0.08; cliffPush(b, 12);
         // stuck behind a cliff? give up on that tree
@@ -1302,11 +1334,11 @@ function update(dt) {
         if (b.stuck > 1.2) { if (Math.hypot(b.x - (b.sx || 0), b.y - (b.sy || 0)) < 25) b.target = null; b.stuck = 0; b.sx = b.x; b.sy = b.y; }
       } else {
         b.chompT -= dt;
-        if (b.chompT <= 0 && !isFull()) { b.chompT = 0.45; b.chomp = 1; damage(b.target, dmg(state.lv.teeth) * 0.35, b.x); }
+        if (b.chompT <= 0) { b.chompT = 0.45; b.chomp = 1; damage(b.target, kitDmg(state.lv.kteeth), b.x, b); }
       }
     } else if (fromP > 90) {
       const dx = player.x - b.x, dy = player.y - b.y;
-      const gsp = 160 * swim(b.x, b.y);
+      const gsp = 160 * (fromP > 350 ? 1.8 : 1) * heavy * swim(b.x, b.y);
       b.a = Math.atan2(dy, dx); b.x += dx / fromP * gsp * dt; b.y += dy / fromP * gsp * dt; b.moving = true; b.walk += dt * 13; cliffPush(b, 12);
     }
   }
@@ -2056,5 +2088,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
+window.__beaver = { kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
 })();
