@@ -35,7 +35,7 @@ Run `git commit` then `git push` to `main`. Pages updates in about a minute.
 
 ## Saving (do not break players' saves)
 
-- **Cookie `db_save`**: URI-encoded JSON of `wood, carry, total, felledCount, lv{teeth,carry,jaw,speed,spear,kteeth,kcarry,timber,dam}, hp, cycle, buddyMode, fam{idle,worker,warrior}, mates, mate{st,x,y,t}, px, py, kv`. `kv` is a save-format version (currently 1). Keep it small, because cookies ride along on every request.
+- **Cookie `db_save`**: URI-encoded JSON of `wood, carry, total, felledCount, lv{teeth,carry,jaw,speed,spear,kteeth,kcarry,timber,dam}, hp, cycle, buddyMode, fam{idle,worker,warrior,trucker}, mates, mate{st,x,y,t}, px, py, kv`. `kv` is a save-format version (currently 1). Keep it small, because cookies ride along on every request.
 - **localStorage `db_forest`**: the felled-tree map, one 256-bit bitmap per 16×16-cell chunk, base64-encoded (`encodeFelled`/`decodeFelled`). Felled trees never grow back.
 - **localStorage `db_build`**: `{c: ['cx,cy', ...] canal cells, d: [[cx,cy,lv,pdx,pdy], ...] built dams}`. It's written only when `buildDirty` is set.
 - **Cookie `db_build_open`**: whether the build menu is open.
@@ -72,6 +72,7 @@ Run `git commit` then `git push` to `main`. Pages updates in about a minute.
   - **New dam** (V) goes on the nearest dug canal cell, ≥12 cells from other dams, and costs 2000 × 1.8^n.
 - **Family:**
   - Kits are counted by job in `state.fam` and live as objects in `buddies` (rebuilt by `syncBuddies`).
+  - **Truckers:** `fam.trucker` counts kits (always a multiple of `TRUCK_KITS` = 4). They stay in `buddies` with job `trucker` but aren't drawn, targeted or moved on their own: `trucks` holds `{x, y, a, hp, down, kits}`, rebuilt from them by `syncTrucks` on load, created/parked by `assignTruck(±1)`, driven by `updateTrucks` (convoy behind the player via `kitWalk`), drawn by `drawTruck`. `cap()` = pouch × (1 + `TRUCK_BOOST` 2 × `activeTrucks()`), where active means not wounded and not on SLEEP. Trucks are wolf/eagle targets (`hurtTruck`, 240 HP, wounded at 50%, wreck = `killKit` × 4).
   - Jobs: `idle` rests at the nearest dam, `worker` chomps trees near the player into its own `b.carry` (cap `kitCap(lv.kcarry)`, damage `kitDmg(lv.kteeth)`; `damage`/`fell` take a `by` kit so the wood lands in its pouch, TIMBER chains included), then sets `b.hauling` and walks to `nearestDam`; any kit inside a dam ring deposits its pouch × `damMult`. Kit pouches aren't saved, `warrior` runs `warriorAI`. `assign(job, ±1)` moves one kit between jobs.
   - Global `state.buddyMode` is 'work' or 'sleep'; sleep sends everyone home.
   - Kits die permanently. At ≤ `WOUNDED` (50%) HP a kit is `down`: it limps home, stays targetable by wolves and eagles until inside a ring, and returns to work once fully healed. At 0 HP `killKit` removes it from `buddies` and `state.fam` and leaves a fading 🪦 (`graves`, not saved).

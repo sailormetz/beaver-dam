@@ -37,6 +37,7 @@
   .up .cost { font-weight: 900; font-size: 13px; color: #ffd98a; white-space: nowrap; }
   .up .key { font-size: 10px; opacity: .6; }
   #help { position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%); color: #fff8e6; font-size: 13px; background: #0005; padding: 6px 12px; border-radius: 20px; pointer-events: none; transition: opacity 1s; }
+  body.panelOpen #help { opacity: 0; transition: none; }
   #help .mob { display: none; }
   body.touch #help .mob { display: inline; }
   body.touch #help .desk { display: none; }
@@ -46,6 +47,8 @@
   .famIdle { margin: 2px 0 6px; }
   .famJobs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .famJob { background: #5b3a1e; border: 2px solid #3b2412; border-radius: 10px; padding: 6px; text-align: center; }
+  .famJob.wide { grid-column: span 2; }
+  .fjSub { font-size: 11px; opacity: .8; }
   .fjName { font-weight: 900; font-size: 13px; }
   .fjName i { font-style: normal; font-size: 10px; opacity: .6; }
   body.touch .fjName i { display: none; }
@@ -101,7 +104,7 @@
   </div>
   <button id="buildBtn">🔨 Build <span class="key">[B]</span></button>
 </div>
-<div id="help"><span class="desk">WASD / arrows to waddle · walk into trees to chomp · haul wood back to the dam · 🐝 avoid wasp nests · 🦅 steer clear of circling eagles · 🐺 hide at the dam at night · 💕 find a female (pink arrow) to grow your family · Q/E: worker/warrior · B: build canals &amp; new dams · 1–9 to buy · U or the 🛠️ button under a dam: upgrades (only inside a dam ring)</span><span class="mob">Hold &amp; drag anywhere to steer · walk into trees to chomp · haul wood to the dam · avoid wasps · hide at the dam at night · 🛠️ tap the button under a dam for upgrades · 💕 follow the pink arrow to a mate</span></div>
-<script src="game.js?v=1797107858"></script>
+<div id="help"><span class="desk">WASD / arrows to waddle · walk into trees to chomp · haul wood back to the dam · 🐝 avoid wasp nests · 🦅 steer clear of circling eagles · 🐺 hide at the dam at night · 💕 find a female (pink arrow) to grow your family · Q/E/R: worker/warrior/trucker · B: build canals &amp; new dams · 1–9 to buy · U or the 🛠️ button under a dam: upgrades (only inside a dam ring)</span><span class="mob">Hold &amp; drag anywhere to steer · walk into trees to chomp · haul wood to the dam · avoid wasps · hide at the dam at night · 🛠️ tap the button under a dam for upgrades · 💕 follow the pink arrow to a mate</span></div>
+<script src="game.js?v=1797108247"></script>
 </body>
 </html>
