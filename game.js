@@ -179,7 +179,7 @@ function updateTrucks(dt) {
       updateHarvester(t, harvs, sp, fromP, dt);
     } else {
       if (fromP > 2400) { t.x = player.x - Math.cos(player.a) * 120; t.y = player.y - Math.sin(player.a) * 120; t.nav = null; }
-      const gap = lead === player ? 95 : 80, dx = t.x - lead.x, dy = t.y - lead.y, d = Math.hypot(dx, dy) || 1;
+      const gap = (lead === player ? 95 : 80) * vehScale(t), dx = t.x - lead.x, dy = t.y - lead.y, d = Math.hypot(dx, dy) || 1;
       if (d > gap + 8) kitWalk(t, lead.x + dx / d * gap, lead.y + dy / d * gap, sp, dt, 4);
       else t.moving = false;
       lead = t;
@@ -192,8 +192,9 @@ function updateTrucks(dt) {
 function updateHarvester(t, harvs, sp, fromP, dt) {
   if (fromP > 2400) { t.x = player.x + Math.cos(player.a) * 120; t.y = player.y + Math.sin(player.a) * 120; t.nav = null; }
   const k = harvs.indexOf(t), n = harvs.length, side = (k - (n - 1) / 2) * 84;
-  let tx = player.x + Math.cos(player.a) * 115 - Math.sin(player.a) * side;
-  let ty = player.y + Math.sin(player.a) * 115 + Math.cos(player.a) * side;
+  const ahead = 115 * vehScale(t);
+  let tx = player.x + Math.cos(player.a) * ahead - Math.sin(player.a) * side;
+  let ty = player.y + Math.sin(player.a) * ahead + Math.cos(player.a) * side;
   // its wood goes in your pouch, so with the pouch full it just rides along, cutter off
   t.full = isFull();
   // you've stopped: go clear the nearest standing trees around you instead of idling
@@ -213,8 +214,9 @@ function updateHarvester(t, harvs, sp, fromP, dt) {
   // the cutter at the front chops up to HARV_TREES trees in reach
   t.chompT = (t.chompT || 0) - dt;
   if (t.chompT <= 0 && !t.full) {
-    const fx = t.x + Math.cos(t.a) * 38, fy = t.y + Math.sin(t.a) * 38;
-    const near = nearbyTrees(fx, fy, harvReach()).slice(0, harvTrees());
+    const sz = Math.max(1, state.vsize.harvester), sc = vehScale(t);
+    const fx = t.x + Math.cos(t.a) * 38 * sc, fy = t.y + Math.sin(t.a) * 38 * sc;
+    const near = nearbyTrees(fx, fy, harvReach() * (1 + 0.3 * (sz - 1))).slice(0, harvTrees() * sz); // each size cuts like one more harvester
     if (near.length) {
       t.chompT = HARV_CD; t.chomp = 1;
       for (const tr of near) damage(tr, harvDmg() * harvPow(), t.x);
@@ -446,18 +448,24 @@ const VEH = {
   harvester: { kits: HARV_KITS,  hp: HARV_HP,  ic: '🚜', nm: 'harvester' },
 };
 const isVehJob = j => j === 'trucker' || j === 'harvester';
-// Vehicles cost wood to build (at a dam) and you keep them: parking one stores it, crewing a parked one
-// is free, a wreck destroys it. Each kind has one upgrade track, Lv0–10, that powers up its job (+10% HP a level).
-const VEH_BUILD = { trucker: 1500, harvester: 4000 }, VEH_UP = { trucker: 800, harvester: 2000 }, VEH_MAX = 10;
-const vehCost = kind => Math.round(VEH_BUILD[kind] * Math.pow(1.5, state.vown[kind]));   // ×1.5 for each one you own
+// You own at most one truck and one harvester. Building one (size 1, at a dam) and growing it (size 2–5) cost wood;
+// each size needs another full crew (truck 4 kits a size, harvester 8) and works like one more vehicle of the old
+// kind. Parking keeps it, crewing it again is free, a wreck kills its crew and knocks it down a size.
+// Separately each has one upgrade track, Lv0–10, that powers up its job (+10% HP a level).
+const VEH_BUILD = { trucker: 1500, harvester: 4000 }, VEH_UP = { trucker: 800, harvester: 2000 }, VEH_MAX = 10, VEH_SIZE_MAX = 5;
+const vsize = kind => state.vsize[kind];
+const vehCost = kind => Math.round(VEH_BUILD[kind] * Math.pow(1.5, state.vsize[kind]));   // build (size 1), then ×1.5 a size
 const vehUpCost = (kind, l) => Math.round(VEH_UP[kind] * Math.pow(1.6, l));
-const vehHp = kind => Math.round(VEH[kind].hp * (1 + 0.1 * state.vlv[kind]));
+const crewOf = kind => VEH[kind].kits * Math.max(1, state.vsize[kind]);                  // kits it takes at its size
+const vehHp = kind => Math.round(VEH[kind].hp * (1 + 0.1 * state.vlv[kind]) * Math.max(1, state.vsize[kind]));
 const truckBoost = (l = state.vlv.trucker) => 2 + 0.25 * l;                   // +200% carry per truck, +25% a level
 const harvPow = (l = state.vlv.harvester) => 1 + 0.2 * l;                     // chop damage ×
 const harvTrees = (l = state.vlv.harvester) => HARV_TREES + Math.floor(l / 2); // trees per chop
 const harvReach = (l = state.vlv.harvester) => HARV_REACH + 4 * l;
+const vehScale = t => 1 + 0.16 * (Math.max(1, state.vsize[t.kind]) - 1); // bigger vehicles look bigger
 const vehicles = []; // { kind, x, y, a, hp, down, kits: [buddies], nav, walk, moving }
-const activeTrucks = () => state.buddyMode === 'work' ? vehicles.filter(t => t.kind === 'trucker' && !t.down).length : 0;
+// the truck counts once per size (a size-2 truck carries like two of the old trucks)
+const activeTrucks = () => state.buddyMode === 'work' && vehicles.some(t => t.kind === 'trucker' && !t.down) ? state.vsize.trucker : 0;
 const cap = () => Math.round(carryCap(state.lv.carry) * (1 + truckBoost() * activeTrucks()));
 const isFull = () => state.carry >= cap() - 0.001;
 // Weight slowdown: based on how full the pouch is (carry / capacity), not raw wood, so it stays
@@ -471,7 +479,7 @@ const cost = (u, l) => Math.ceil(u.base * Math.pow(u.g, l));
 const state = {
   wood: 0, carry: 0, total: 0, felledCount: 0, hp: 100, cycle: 0, buddyMode: 'work',
   lv: { teeth: 0, carry: 0, jaw: 0, speed: 0, spear: 0, kteeth: 0, kcarry: 0, timber: 0, dam: 0 },
-  vown: { trucker: 0, harvester: 0 }, // vehicles built (crewed or parked)
+  vsize: { trucker: 0, harvester: 0 }, // vehicle size (0 = not built yet, up to VEH_SIZE_MAX)
   vlv: { trucker: 0, harvester: 0 },  // vehicle upgrade levels
   gear: Array(10).fill(0),
   day: 0,      // days survived (storms come every STORM_EVERY)
@@ -653,7 +661,7 @@ function load() {
     // Kit Teeth briefly started at the player's teeth level; saves from before kv 1 start it from scratch
     if (!s.kv) state.lv.kteeth = 0;
     if (s.fam) Object.assign(state.fam, s.fam);
-    if (Array.isArray(s.vh)) { const [a, b, c, d] = s.vh; state.vown.trucker = a | 0; state.vown.harvester = b | 0; state.vlv.trucker = Math.min(VEH_MAX, c | 0); state.vlv.harvester = Math.min(VEH_MAX, d | 0); }
+    if (Array.isArray(s.vh)) { const [a, b, c, d] = s.vh; state.vsize.trucker = Math.min(VEH_SIZE_MAX, a | 0); state.vsize.harvester = Math.min(VEH_SIZE_MAX, b | 0); /* older saves: vehicles owned → size */ state.vlv.trucker = Math.min(VEH_MAX, c | 0); state.vlv.harvester = Math.min(VEH_MAX, d | 0); }
     if (Array.isArray(s.g)) s.g.forEach((l, i) => { if (i < state.gear.length) state.gear[i] = Math.max(0, Math.min(GEAR_MAX, l | 0)); }); // warrior gear (saves before gear have none)
     state.day = s.dy | 0;
     if (Array.isArray(s.st) && 'NESW'.includes(s.st[0]) && s.st[1] > 0) state.storm = { k: s.st[0], t: Math.min(CYCLE, s.st[1]) };
@@ -676,7 +684,7 @@ function save() {
   const r = n => Math.round(n * 100) / 100;
   setCookie('db_save', encodeURIComponent(JSON.stringify({
     wood: r(state.wood), carry: r(state.carry), total: r(state.total), felledCount: state.felledCount,
-    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates, kv: 1, dy: state.day, st: state.storm ? [state.storm.k, Math.round(state.storm.t)] : 0, g: state.gear, eq: [state.equip.armor, state.equip.weapon], vh: [state.vown.trucker, state.vown.harvester, state.vlv.trucker, state.vlv.harvester],
+    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates, kv: 1, dy: state.day, st: state.storm ? [state.storm.k, Math.round(state.storm.t)] : 0, g: state.gear, eq: [state.equip.armor, state.equip.weapon], vh: [state.vsize.trucker, state.vsize.harvester, state.vlv.trucker, state.vlv.harvester],
     fem: state.females.map(f => [['wild', 'follow', 'nest'].indexOf(f.st), Math.round(f.x), Math.round(f.y), Math.round(f.t || 0)]), px: Math.round(state.px), py: Math.round(state.py),
   })));
   if (buildDirty || nurseries.length) { // nurseries tick, so their progress is written every save
@@ -713,15 +721,19 @@ function syncBuddies() {
   }
 }
 syncBuddies();
-// Group vehicle kits into crews (4 per truck, 8 per harvester); a stray remainder from an odd save goes back to resting.
+// Put the crew back in its vehicle on load. Saves from when you could own several trucks or harvesters:
+// they merge into one, one size per vehicle (crewed ones too). If its crew is short, resting kits top it up,
+// otherwise it waits parked and the crew rests.
 function syncVehicles() {
   vehicles.length = 0;
   for (const kind in VEH) {
-    const n = VEH[kind].kits, tk = buddies.filter(b => b.job === kind);
-    while (tk.length >= n) makeVehicle(kind, tk.splice(0, n), DAM_X + 120 + vehicles.length * 30, DAM_Y + 40);
-    for (const b of tk) { b.job = 'idle'; state.fam[kind]--; state.fam.idle++; }
-    // vehicles from saves before they cost wood are already yours
-    state.vown[kind] = Math.max(state.vown[kind], vehicles.filter(t => t.kind === kind).length);
+    const tk = buddies.filter(b => b.job === kind);
+    state.vsize[kind] = Math.min(VEH_SIZE_MAX, Math.max(state.vsize[kind], Math.floor(tk.length / VEH[kind].kits)));
+    if (!tk.length) continue;
+    const need = crewOf(kind), idle = buddies.filter(b => b.job === 'idle');
+    while (tk.length < need && idle.length) { const b = idle.pop(); b.job = kind; state.fam.idle--; state.fam[kind]++; tk.push(b); }
+    if (tk.length >= need) makeVehicle(kind, tk.splice(0, need), DAM_X + 120 + vehicles.length * 40, DAM_Y + 40);
+    for (const b of tk) { b.job = 'idle'; state.fam[kind]--; state.fam.idle++; } // short crew or leftovers rest
   }
 }
 function makeVehicle(kind, kits, x, y) {
@@ -748,47 +760,53 @@ function assign(job, dir) {
   refreshUI(); save();
 }
 
-// Crew a vehicle with its kits (resting ones first, then workers, then warriors), or park one and send its kits to rest.
+// Crew the vehicle with its kits (resting ones first, then workers, then warriors), or park it and send them to rest.
+const crewPool = () => {
+  const order = { idle: 0, worker: 1, warrior: 2 };
+  return buddies.filter(b => b.job in order).sort((p, q) => (order[p.job] - order[q.job]) || (p.down - q.down) || (inSafeZone(q.x, q.y) - inSafeZone(p.x, p.y)));
+};
+const nag = (msg) => { if (now - lockNag > 1.5) { lockNag = now; floatText(player.x, player.y - 44, msg, '#ffd678', 15); } };
 function assignVehicle(kind, dir) {
-  const V = VEH[kind], N = V.kits;
+  const V = VEH[kind], t = vehicles.find(o => o.kind === kind);
   if (dir < 0) {
-    const mine = vehicles.filter(t => t.kind === kind);
-    if (!mine.length) return;
-    const t = mine.sort((p, q) => inSafeZone(q.x, q.y) - inSafeZone(p.x, p.y))[0];
+    if (!t) return;
     vehicles.splice(vehicles.indexOf(t), 1);
-    t.kits.forEach((b, i) => { b.job = 'idle'; b.down = false; b.hp = maxHpOf(b); b.x = t.x + (i - N / 2) * 14; b.y = t.y + 10; });
+    const N = t.kits.length;
+    t.kits.forEach((b, i) => { b.job = 'idle'; b.down = false; b.hp = maxHpOf(b); b.x = t.x + (i - N / 2) * 12; b.y = t.y + 10; });
     state.fam[kind] -= N; state.fam.idle += N;
     floatText(t.x, t.y - 40, `🏠 ${V.nm} parked (still yours), ${N} kits resting`, '#fff3a0', 14);
     refreshUI(); save(); return;
   }
-  const order = { idle: 0, worker: 1, warrior: 2 };
-  const pool = buddies.filter(b => b.job in order)
-    .sort((p, q) => (order[p.job] - order[q.job]) || (p.down - q.down) || (inSafeZone(q.x, q.y) - inSafeZone(p.x, p.y)));
-  if (pool.length < N) {
-    if (now - lockNag > 1.5) { lockNag = now; floatText(player.x, player.y - 44, `${V.ic} A ${V.nm} needs ${N} kits`, '#ffd678', 15); }
-    return;
-  }
-  // a parked one is free to crew; otherwise build a new one at a dam
-  const parked = state.vown[kind] - vehicles.filter(t => t.kind === kind).length;
-  if (parked <= 0) {
-    const c = vehCost(kind);
-    if (!inSafeZone(player.x, player.y)) {
-      if (now - lockNag > 1.5) { lockNag = now; floatText(player.x, player.y - 44, `🔒 Build a ${V.nm} at a dam (🪵${fmt(c)})`, '#ffd678', 15); }
-      return;
-    }
-    if (state.wood < c) {
-      if (now - lockNag > 1.5) { lockNag = now; floatText(player.x, player.y - 44, `${V.ic} A new ${V.nm} costs 🪵${fmt(c)}`, '#ffd678', 15); }
-      return;
-    }
-    state.wood -= c; state.vown[kind]++;
-    floatText(player.x, player.y - 70, `${V.ic} ${V.nm.toUpperCase()} BUILT! -🪵${fmt(c)}`, '#ffe08a', 18);
-  }
+  if (t) return; // already out
+  if (!state.vsize[kind]) return nag(`${V.ic} Build a ${V.nm} first (Vehicles, at a dam)`);
+  const N = crewOf(kind), pool = crewPool();
+  if (pool.length < N) return nag(`${V.ic} Your size-${state.vsize[kind]} ${V.nm} needs ${N} kits`);
   const kits = pool.slice(0, N);
   for (const b of kits) { state.fam[b.job]--; state.fam[kind]++; }
   const x = kits.reduce((a, b) => a + b.x, 0) / N, y = kits.reduce((a, b) => a + b.y, 0) / N;
-  const t = makeVehicle(kind, kits, x, y);
-  floatText(t.x, t.y - 44, kind === 'trucker' ? `🚚 TRUCKERS! +${Math.round(truckBoost() * 100)}% carry` : '🚜 HARVESTER! Clears the way ahead', '#9be3ff', 18);
-  for (let i = 0; i < 12; i++) chip(t.x + (Math.random() - .5) * 50, t.y - 6, i % 2 ? '#d94c3a' : '#ffd23f');
+  const nt = makeVehicle(kind, kits, x, y);
+  floatText(nt.x, nt.y - 44, kind === 'trucker' ? `🚚 TRUCK OUT! +${Math.round(truckBoost() * state.vsize.trucker * 100)}% carry` : '🚜 HARVESTER OUT! Clears the way ahead', '#9be3ff', 18);
+  for (let i = 0; i < 12; i++) chip(nt.x + (Math.random() - .5) * 50, nt.y - 6, i % 2 ? '#d94c3a' : '#ffd23f');
+  refreshUI(); save();
+}
+// Build the vehicle (size 1) or make it bigger. At a dam. If it's out, the bigger crew must be there too.
+function buyVehSize(kind) {
+  const V = VEH[kind], sz = state.vsize[kind], c = vehCost(kind), t = vehicles.find(o => o.kind === kind);
+  if (sz >= VEH_SIZE_MAX) return;
+  if (!inSafeZone(player.x, player.y)) return nag(`🔒 ${sz ? 'Grow' : 'Build'} your ${V.nm} at a dam`);
+  if (state.wood < c) return nag(`${V.ic} That costs 🪵${fmt(c)}`);
+  let extra = [];
+  if (t) {
+    extra = crewPool().slice(0, V.kits);
+    if (extra.length < V.kits) return nag(`${V.ic} Size ${sz + 1} needs ${V.kits} more kits (or park it first)`);
+  }
+  state.wood -= c; state.vsize[kind]++;
+  if (t) {
+    for (const b of extra) { state.fam[b.job]--; state.fam[kind]++; b.job = kind; b.target = null; b.hauling = false; t.kits.push(b); }
+    t.hp = Math.min(vehHp(kind), t.hp + VEH[kind].hp * (1 + 0.1 * state.vlv[kind]));
+  }
+  floatText(player.x, player.y - 70, sz ? `${V.ic} ${V.nm.toUpperCase()} → SIZE ${sz + 1}! crew of ${crewOf(kind)}` : `${V.ic} ${V.nm.toUpperCase()} BUILT! -🪵${fmt(c)}`, '#ffe08a', 18);
+  if (!sz && !t) assignVehicle(kind, 1); // crew it straight away if the kits are free
   refreshUI(); save();
 }
 
@@ -801,6 +819,7 @@ window.addEventListener('keydown', e => {
   keys[e.key.toLowerCase()] = true;
   const n = parseInt(e.key, 10);
   if (n >= 1 && n <= UPS.length) buy(UPS[n - 1]);
+  if (e.key === 'Escape' && !document.getElementById('panel').classList.contains('hidden')) { setPanel(true); return; }
   if (e.key.toLowerCase() === 'u') { if (document.getElementById('panel').classList.contains('hidden')) openUpgrades(); else setPanel(true); }
   if (e.key.toLowerCase() === 'b') toggleBuild();
   if (e.key.toLowerCase() === 'c') setDigging(!digging);
@@ -809,8 +828,8 @@ window.addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 'n') placeNursery();
   if (e.key.toLowerCase() === 'q') assign('worker', 1);
   if (e.key.toLowerCase() === 'e') assign('warrior', 1);
-  if (e.key.toLowerCase() === 'r') assign('trucker', 1);
-  if (e.key.toLowerCase() === 't') assign('harvester', 1);
+  if (e.key.toLowerCase() === 'r') assignVehicle('trucker', vehicles.some(o => o.kind === 'trucker') ? -1 : 1); // crew / park
+  if (e.key.toLowerCase() === 't') assignVehicle('harvester', vehicles.some(o => o.kind === 'harvester') ? -1 : 1);
   if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(e.key.toLowerCase())) e.preventDefault();
 });
 window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
@@ -847,32 +866,44 @@ cv.addEventListener('contextmenu', e => e.preventDefault());
 
 // ---------- upgrades UI ----------
 const upsEl = document.getElementById('ups');
-// Family section: who's in the family and what they do
+// The panel is a full-screen menu of collapsible sections; which ones are open is remembered.
+let secOpen = {};
+try { secOpen = JSON.parse(localStorage.getItem('db_secs') || '{}'); } catch (e) {}
+function section(id, title, openByDefault) {
+  const el = document.createElement('div');
+  el.className = 'sec' + ((secOpen[id] ?? openByDefault) ? ' open' : '');
+  el.innerHTML = `<button class="secHead"><span class="secT">${title}</span><span class="secB" id="sb_${id}"></span><span class="secArr">▸</span></button><div class="secBody"></div>`;
+  el.querySelector('.secHead').onclick = () => {
+    el.classList.toggle('open'); secOpen[id] = el.classList.contains('open');
+    try { localStorage.setItem('db_secs', JSON.stringify(secOpen)); } catch (e) {}
+  };
+  upsEl.appendChild(el);
+  return el.querySelector('.secBody');
+}
+const secFam = section('fam', '🦫 Family', true), secVeh = section('veh', '🚚 Vehicles', true), secYou = section('you', '🐾 You', true),
+  secKits = section('kits', '🍼 Kits &amp; Warriors', false), secDam = section('dam', '🏗️ This Dam', false);
+// Family: who's in the family and what they do
 const famEl = document.createElement('div');
 famEl.className = 'fam';
-famEl.innerHTML = `<div class="famHead"><span>🦫 Family</span><b id="famCount"></b></div>
-  <div class="famIdle">🍼 Kits resting at home: <b id="fIdle">0</b></div>
+famEl.innerHTML = `<div class="famIdle">🍼 Kits resting at home: <b id="fIdle">0</b></div>
   <div class="famJobs">
     <div class="famJob"><div class="fjName">🪓 Workers <i>[Q]</i></div><div class="fjN" id="fWorker">0</div>
       <div class="fjBtns"><button data-j="worker" data-d="-1" title="Send one home to rest">−</button><button data-j="worker" data-d="1" title="Make one a worker">+</button></div></div>
     <div class="famJob"><div class="fjName">🗡️ Warriors <i>[E]</i></div><div class="fjN" id="fWarrior">0</div>
       <div class="fjBtns"><button data-j="warrior" data-d="-1" title="Send one home to rest">−</button><button data-j="warrior" data-d="1" title="Make one a warrior">+</button></div></div>
-    <div class="famJob wide"><div class="fjName">🚚 Truckers <i>[R]</i></div><div class="fjSub" id="fTruckSub"></div><div class="fjN" id="fTrucker">0</div>
-      <div class="fjBtns"><button data-j="trucker" data-d="-1" title="Park a truck: its 4 kits go home to rest">−</button><button data-j="trucker" data-d="1" title="Crew a truck with 4 kits (builds one if none are parked)">+</button></div></div>
-    <div class="famJob wide"><div class="fjName">🚜 Harvesters <i>[T]</i></div><div class="fjSub" id="fHarvSub"></div><div class="fjN" id="fHarvester">0</div>
-      <div class="fjBtns"><button data-j="harvester" data-d="-1" title="Park a harvester: its 8 kits go home to rest">−</button><button data-j="harvester" data-d="1" title="Crew a harvester with 8 kits (builds one if none are parked)">+</button></div></div>
   </div>
-  <div class="famHint">+ takes a resting kit first, otherwise moves one over from the other job · vehicles take resting kits, then workers, then warriors</div>
+  <div class="famVeh" id="famVeh"></div>
+  <div class="famHint">+ takes a resting kit first, otherwise moves one over from the other job</div>
   <div class="famNote" id="famNote"></div>`;
 famEl.querySelectorAll('button').forEach(b => { b.onclick = () => assign(b.dataset.j, +b.dataset.d); });
-upsEl.appendChild(famEl);
+secFam.appendChild(famEl);
 // Warrior Gear lives in its own menu (⚔️ button, or G): equip anywhere, upgrade at a dam.
 // The dam panel just links to it.
 const gearEl = document.createElement('button');
 gearEl.className = 'up gearLink';
 gearEl.innerHTML = `<span class="ic">⚔️</span><span><div class="nm">Warrior Gear</div><div class="ds" id="gearLinkDs"></div></span><span><div class="cost">Open ›</div><div class="key">[G]</div></span>`;
 gearEl.onclick = () => setGearMenu(true);
-upsEl.appendChild(gearEl);
+secKits.appendChild(gearEl);
 const gearMenuEl = document.getElementById('gearMenu'), gearListEl = document.getElementById('gearList');
 let gearMenuOpen = false;
 function setGearMenu(open) {
@@ -919,41 +950,58 @@ function renderGearMenu() {
 }
 document.getElementById('gearBtn').onclick = () => setGearMenu(true);
 document.getElementById('gearX').onclick = () => setGearMenu(false);
-// Vehicle upgrades: one track per kind, for whatever that vehicle does
+// Vehicles: one card each, with crew/park, size and an upgrade track for whatever it does
 const VUP = [
-  { kind: 'trucker', ic: '🚚', nm: 'Truck Upgrades', ds: l => `+${Math.round(truckBoost(l) * 100)}% carry per truck · ${Math.round(TRUCK_HP * (1 + 0.1 * l))} HP` },
-  { kind: 'harvester', ic: '🚜', nm: 'Harvester Upgrades', ds: l => `${Math.round(harvPow(l) * 100)}% chop power · ${harvTrees(l)} trees at once · ${Math.round(HARV_HP * (1 + 0.1 * l))} HP` },
+  { kind: 'trucker', ic: '🚚', up: 'Cargo Racks', what: n => `+${Math.round(truckBoost() * n * 100)}% carry`, ds: l => `+${Math.round(truckBoost(l) * 100)}% carry per size · ${Math.round(TRUCK_HP * (1 + 0.1 * l))} HP per size` },
+  { kind: 'harvester', ic: '🚜', up: 'Sharper Blades', what: n => `cuts ${harvTrees() * n} trees at once`, ds: l => `${Math.round(harvPow(l) * 100)}% chop power · ${harvTrees(l)} trees per size · ${Math.round(HARV_HP * (1 + 0.1 * l))} HP per size` },
 ];
-const vehEl = document.createElement('div');
-vehEl.className = 'fam gearBox';
-vehEl.innerHTML = `<div class="famHead"><span>🛠️ Vehicle Upgrades</span></div>`;
-const vehBtns = VUP.map(v => {
-  const b = document.createElement('button');
-  b.className = 'up gear';
-  b.innerHTML = `<span class="ic">${v.ic}</span><span><div class="nm"></div><div class="ds"></div></span><span><div class="cost"></div></span>`;
-  b.onclick = () => buyVehUp(v);
-  vehEl.appendChild(b);
-  return b;
+const vehCards = VUP.map(v => {
+  const el = document.createElement('div');
+  el.className = 'vCard';
+  el.innerHTML = `<div class="vTop"><span class="vIc">${v.ic}</span><div class="vTx"><b class="vNm"></b><div class="vDs"></div></div><div class="vSt"></div></div>
+    <div class="vBtns"><button class="vCrew"></button><button class="vSize"></button></div>
+    <button class="up gear vUp"><span class="ic">🛠️</span><span><div class="nm"></div><div class="ds"></div></span><span><div class="cost"></div></span></button>`;
+  el.querySelector('.vCrew').onclick = () => assignVehicle(v.kind, vehicles.some(o => o.kind === v.kind) ? -1 : 1);
+  el.querySelector('.vSize').onclick = () => buyVehSize(v.kind);
+  el.querySelector('.vUp').onclick = () => buyVehUp(v);
+  secVeh.appendChild(el);
+  return el;
 });
-upsEl.insertBefore(vehEl, gearEl); // right under Family, where vehicles are crewed
+const vehNote = document.createElement('div');
+vehNote.className = 'famHint';
+vehNote.textContent = 'Each size needs another full crew (truck 4 kits, harvester 8) and works like one more vehicle. Crews come from resting kits, then workers, then warriors. A wreck kills the crew and drops it a size.';
+secVeh.appendChild(vehNote);
 function buyVehUp(v) {
   const l = state.vlv[v.kind];
-  if (l >= VEH_MAX || !state.vown[v.kind] || !inSafeZone(player.x, player.y)) return;
+  if (l >= VEH_MAX || !state.vsize[v.kind] || !inSafeZone(player.x, player.y)) return;
   const c = vehUpCost(v.kind, l);
   if (state.wood < c) return;
   state.wood -= c; state.vlv[v.kind]++;
   for (const t of vehicles) if (t.kind === v.kind) t.hp = Math.min(vehHp(v.kind), t.hp + vehHp(v.kind) * 0.1);
-  floatText(player.x, player.y - 50, `${v.ic} ${v.nm.replace(' Upgrades', '')} Lv${state.vlv[v.kind]}!`, '#ffe08a', 18);
+  floatText(player.x, player.y - 50, `${v.ic} ${v.up} Lv${state.vlv[v.kind]}!`, '#ffe08a', 18);
   refreshUI(); save();
 }
 function refreshVeh(safeNow) {
+  const movable = state.fam.idle + state.fam.worker + state.fam.warrior;
   VUP.forEach((v, i) => {
-    const b = vehBtns[i], l = state.vlv[v.kind], owned = state.vown[v.kind] > 0, maxed = l >= VEH_MAX;
-    b.querySelector('.nm').innerHTML = `${v.nm} <span class="lv">${l ? 'Lv' + l : ''}</span>`;
-    b.querySelector('.ds').textContent = !owned ? `Build a ${VEH[v.kind].nm} first (Family above)` : maxed ? `${v.ds(l)} · MAXED` : `${v.ds(l)} → ${v.ds(l + 1)}`;
-    b.querySelector('.cost').textContent = maxed ? '—' : '🪵' + fmt(vehUpCost(v.kind, l));
-    b.classList.toggle('unknown', !owned);
-    b.disabled = !owned || maxed || state.wood < vehUpCost(v.kind, l) || !safeNow;
+    const el = vehCards[i], V = VEH[v.kind], sz = state.vsize[v.kind], t = vehicles.find(o => o.kind === v.kind);
+    const l = state.vlv[v.kind], maxed = l >= VEH_MAX, c = vehCost(v.kind), szMax = sz >= VEH_SIZE_MAX;
+    el.classList.toggle('out', !!t); el.classList.toggle('none', !sz);
+    el.querySelector('.vNm').innerHTML = `${V.nm[0].toUpperCase() + V.nm.slice(1)} ${sz ? `<i>Size ${sz}</i>` : '<i>not built</i>'}`;
+    el.querySelector('.vDs').textContent = sz ? `Crew of ${crewOf(v.kind)} kits · ${v.what(sz)}` : v.kind === 'trucker' ? `Follows you and multiplies your pouch. Needs ${V.kits} kits.` : `Drives ahead of you and mows down trees. Needs ${V.kits} kits.`;
+    el.querySelector('.vSt').textContent = !sz ? '' : t ? (t.down ? '🔧 repairing' : '✅ out') : '🅿️ parked';
+    const crew = el.querySelector('.vCrew');
+    crew.textContent = t ? `🏠 Park (${t.kits.length} kits rest)` : `▶ Crew it (${crewOf(v.kind)} kits)`;
+    crew.disabled = !sz || (!t && movable < crewOf(v.kind));
+    const sb = el.querySelector('.vSize');
+    sb.textContent = szMax ? 'Max size' : sz ? `⬆ Size ${sz + 1} · 🪵${fmt(c)}${t ? ` · +${V.kits} kits` : ''}` : `🔨 Build · 🪵${fmt(c)}`;
+    sb.disabled = szMax || !safeNow || state.wood < c || (!!t && movable < V.kits);
+    const ub = el.querySelector('.vUp');
+    ub.querySelector('.nm').innerHTML = `${v.up} <span class="lv">${l ? 'Lv' + l : ''}</span>`;
+    ub.querySelector('.ds').textContent = maxed ? `${v.ds(l)} · MAXED` : `${v.ds(l)} → ${v.ds(l + 1)}`;
+    ub.querySelector('.cost').textContent = maxed ? '—' : '🪵' + fmt(vehUpCost(v.kind, l));
+    ub.style.display = sz ? '' : 'none';
+    ub.disabled = maxed || state.wood < vehUpCost(v.kind, l) || !safeNow;
   });
 }
 function buyGear(i) {
@@ -980,7 +1028,7 @@ const btns = UPS.map((u, i) => {
   b.className = 'up';
   b.innerHTML = `<span class="ic">${u.ic}</span><span><div class="nm">${u.nm} <span class="lv"></span></div><div class="ds"></div></span><span><div class="cost"></div><div class="key">[${i + 1}]</div></span>`;
   b.onclick = () => buy(u);
-  upsEl.appendChild(b);
+  (u.id === 'dam' ? secDam : ['kteeth', 'kcarry', 'spear'].includes(u.id) ? secKits : secYou).appendChild(b);
   return b;
 });
 // The Family & Upgrades panel only opens inside a dam's safe ring (UPGRADES button under the dam, or U),
@@ -989,7 +1037,7 @@ function setPanel(hidden) {
   if (!hidden && !inSafeZone(player.x, player.y)) hidden = true;
   document.getElementById('panel').classList.toggle('hidden', hidden);
   document.body.classList.toggle('panelOpen', !hidden);
-  if (!hidden && NARROW.matches && buildEl.classList.contains('open')) setBuild(false);
+  if (!hidden && buildEl.classList.contains('open')) setBuild(false); // full-screen panel: one thing at a time
 }
 function openUpgrades() {
   if (!inSafeZone(player.x, player.y)) {
@@ -1039,21 +1087,23 @@ function refreshUI() {
   $wood.textContent = '🪵 ' + fmt(Math.floor(state.wood));
   const capN = popCap(), fs = famSize();
   $('famHud').textContent = `🦫 ${fs}/${capN}`;
-  $('famCount').textContent = `${fs} / ${capN} 🐟`;
+  $('sb_fam').textContent = `${fs} / ${capN} 🐟`;
   $('fIdle').textContent = state.fam.idle; $('fWorker').textContent = state.fam.worker; $('fWarrior').textContent = state.fam.warrior;
-  const nT = vehicles.filter(t => t.kind === 'trucker').length, nH = vehicles.filter(t => t.kind === 'harvester').length;
-  $('fTrucker').textContent = nT ? `${nT} 🚚` : '0';
-  $('fHarvester').textContent = nH ? `${nH} 🚜` : '0';
-  const vsub = (kind, n, what) => { const pk = state.vown[kind] - n; return `${VEH[kind].kits} kits each · ${what} · ` + (pk > 0 ? `${pk} parked (free to crew)` : `build one: 🪵${fmt(vehCost(kind))}`); };
-  $('fTruckSub').textContent = vsub('trucker', nT, `+${Math.round(truckBoost() * 100)}% carry each`);
-  $('fHarvSub').textContent = vsub('harvester', nH, 'mows down trees ahead of you');
-  const movable = state.fam.idle + state.fam.worker + state.fam.warrior;
+  const crewing = vehicles.map(t => `${VEH[t.kind].ic} ${t.kits.length} driving`).join(' · ');
+  $('famVeh').textContent = crewing;
   famEl.querySelectorAll('button').forEach(b => {
     const j = b.dataset.j, up = +b.dataset.d > 0;
-    const parkedJ = isVehJob(j) ? state.vown[j] - vehicles.filter(t => t.kind === j).length : 0;
-    b.disabled = isVehJob(j) ? (up ? movable < VEH[j].kits || (parkedJ <= 0 && (state.wood < vehCost(j) || !safeNow)) : !vehicles.some(t => t.kind === j))
-      : !up ? !state.fam[j] : !(state.fam.idle || state.fam[j === 'worker' ? 'warrior' : 'worker']);
+    b.disabled = !up ? !state.fam[j] : !(state.fam.idle || state.fam[j === 'worker' ? 'warrior' : 'worker']);
   });
+  // section badges: how many things you could buy right now
+  const canBuy = list => list.filter(b => !b.disabled).length;
+  const badge = (id, n, extra = '') => { $('sb_' + id).textContent = (n ? `${n} ⬆` : '') + extra; };
+  const ub = id => btns[UPS.findIndex(u => u.id === id)];
+  badge('you', canBuy(['teeth', 'carry', 'jaw', 'speed', 'timber'].map(ub)));
+  badge('kits', canBuy(['kteeth', 'kcarry', 'spear'].map(ub)));
+  badge('dam', canBuy([ub('dam')]), ` Lv${curDam().lv}`);
+  badge('veh', vehCards.reduce((n, el) => n + [...el.querySelectorAll('.vSize, .vUp')].filter(b => !b.disabled && b.style.display !== 'none').length, 0));
+  $('pWood').textContent = '🪵 ' + fmt(Math.floor(state.wood));
   const fol = byState('follow').length, nests = byState('nest');
   const parts = [];
   if (nests.length) {
@@ -1332,7 +1382,7 @@ function setBuild(open) {
   if (!open) digging = false; // closing the menu stops digging, so it never runs hidden
   setCookie('db_build_open', open ? '1' : '0');
   // small screens: the build menu and the upgrades panel share the bottom, so only one is open at a time
-  if (open && NARROW.matches && !document.getElementById('panel').classList.contains('hidden')) setPanel(true);
+  if (open && !document.getElementById('panel').classList.contains('hidden')) setPanel(true);
   refreshBuild();
 }
 function toggleBuild() { setBuild(!buildEl.classList.contains('open')); }
@@ -1510,8 +1560,8 @@ function hurtTruck(t, amt) {
   const V = VEH[t.kind];
   if (t.hp <= 0) {
     vehicles.splice(vehicles.indexOf(t), 1);
-    state.vown[t.kind] = Math.max(0, state.vown[t.kind] - 1); // a wreck is gone for good
-    floatText(t.x, t.y - 64, `💥 ${V.nm.toUpperCase()} WRECKED! ${V.kits} kits lost`, '#ff5a4a', 20);
+    state.vsize[t.kind] = Math.max(0, state.vsize[t.kind] - 1); // a wreck knocks it down a size (size 1: gone)
+    floatText(t.x, t.y - 64, `💥 ${V.nm.toUpperCase()} WRECKED! ${t.kits.length} kits lost${state.vsize[t.kind] ? ` · down to size ${state.vsize[t.kind]}` : ''}`, '#ff5a4a', 20);
     for (let i = 0; i < 20; i++) chip(t.x + (Math.random() - .5) * 60, t.y - 8, i % 3 ? '#555' : '#d94c3a');
     for (const b of t.kits) { b.x = t.x + (Math.random() - .5) * 50; b.y = t.y + (Math.random() - .5) * 30; killKit(b, true); }
   } else if (!t.down && t.hp <= vehHp(t.kind) * WOUNDED) {
@@ -2682,7 +2732,6 @@ function birth(m) {
   shake = Math.max(shake, 4);
   leavers.push({ x: m.x, y: m.y, a: Math.random() * 7, walk: 0, moving: true, chomp: 0, bow: true, t: 0 });
   state.females.splice(state.females.indexOf(m), 1);
-  setPanel(false); // pops open if you're at the dam to see them
   refreshUI(); save();
 }
 function updateLeavers(dt) {
@@ -3360,7 +3409,7 @@ function drawDynamite(b) {
 // Harvester: a big yellow forestry machine on tracks, with a spinning cutter drum up front and 8 beavers aboard.
 function drawHarvester(t) {
   ctx.save();
-  ctx.translate(t.x, t.y);
+  ctx.translate(t.x, t.y); ctx.scale(vehScale(t), vehScale(t));
   ctx.fillStyle = 'rgba(0,0,0,0.3)';
   ctx.beginPath(); ctx.ellipse(0, 10, 58, 28, 0, 0, 7); ctx.fill();
   const bob = t.moving ? Math.sin(t.walk * 2.3) * 0.7 : 0;
@@ -3418,7 +3467,7 @@ function drawHarvester(t) {
 }
 function drawTruck(t) {
   ctx.save();
-  ctx.translate(t.x, t.y);
+  ctx.translate(t.x, t.y); ctx.scale(vehScale(t), vehScale(t));
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
   ctx.beginPath(); ctx.ellipse(0, 8, 44, 20, 0, 0, 7); ctx.fill();
   const bob = t.moving ? Math.sin(t.walk * 1.7) * 0.8 : 0;
@@ -4169,7 +4218,7 @@ function setMap(open) {
   mapOpen = open;
   mapEl.classList.toggle('hidden', !open);
   if (open) {
-    if (!document.getElementById('panel').classList.contains('hidden') && NARROW.matches) setPanel(true);
+    if (!document.getElementById('panel').classList.contains('hidden')) setPanel(true);
     document.getElementById('help').classList.add('hidden');
     if (gearMenuOpen) setGearMenu(false);
     mapCx = player.x / CELL; mapCy = player.y / CELL; mapBufs = []; mapRender();
@@ -4222,5 +4271,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { foesNear, hitFoe, beasts, startStorm, endStorm, stormAt, stormCell, spawnBeast, fires, strikes, topples, windV, nurseries, nurserySpot, placeNursery, nurseryCost, damZone, isWater, setGearMenu, equipGear, equippedSum, vehCost, vehHp, truckBoost, buyVehUp, VUP, campOver, campDebt: () => campDebt, foundCamp, razeCamp, zombies, spawnHorde, spawnZombie, chests, openChest, GEAR, gearLv, jabDmg, buyGear, setMap, mapCell, vehicles, assignVehicle, harvDmg, blasted, blasts, blastSpot, placeBlast, byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, activeTrucks, cap, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
+window.__beaver = { buyVehSize, crewOf, vehScale, foesNear, hitFoe, beasts, startStorm, endStorm, stormAt, stormCell, spawnBeast, fires, strikes, topples, windV, nurseries, nurserySpot, placeNursery, nurseryCost, damZone, isWater, setGearMenu, equipGear, equippedSum, vehCost, vehHp, truckBoost, buyVehUp, VUP, campOver, campDebt: () => campDebt, foundCamp, razeCamp, zombies, spawnHorde, spawnZombie, chests, openChest, GEAR, gearLv, jabDmg, buyGear, setMap, mapCell, vehicles, assignVehicle, harvDmg, blasted, blasts, blastSpot, placeBlast, byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, activeTrucks, cap, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
 })();
