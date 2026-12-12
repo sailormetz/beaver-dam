@@ -82,8 +82,9 @@ const NURSERY_BASE = 5000, NURSERY_G = 1.35, NURSERY_PER_LV = 2, NURSERY_GAP = 6
 const nurseryCost = () => Math.round(NURSERY_BASE * Math.pow(NURSERY_G, nurseries.length));
 // Water is a beaver highway: beavers swim much faster than they waddle. Wolves hate it.
 const SWIM = 1.6, WOLF_WADE = 0.7;
-const inWaterAt = (x, y) => isWater(Math.floor(x / CELL), Math.floor(y / CELL));
-const swim = (x, y) => inWaterAt(x, y) ? SWIM : 1;
+// frozen water (blizzard) counts as land; snow drifts slow you on land
+const inWaterAt = (x, y) => { const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL); return isWater(cx, cy) && !frozenAt(cx, cy); };
+const swim = (x, y) => inWaterAt(x, y) ? SWIM : stormSlow(x, y);
 // a dam's pond fills its whole circle (cells whose centre is inside it)
 function inPond(cx, cy, dcx, dcy, lv) {
   return Math.hypot(cx - dcx, cy - dcy) * CELL <= damZone(lv) - 8;
@@ -91,6 +92,7 @@ function inPond(cx, cy, dcx, dcy, lv) {
 function isWater(cx, cy) {
   if (canals.has(cx + ',' + cy)) return true;
   if (Math.abs(cx - Math.round(riverXf(cy))) <= 1) return true;
+  if (state.storm && floodAt(cx, cy)) return true; // the marsh flood swells the river
   if (inPond(cx, cy, 0, 0, state.lv.dam)) return true;
   for (const o of outposts) if (inPond(cx, cy, o.cx, o.cy, o.lv)) return true;
   return false;
@@ -169,7 +171,7 @@ function updateTrucks(dt) {
     if (t.down && t.hp >= MX) { t.down = false; floatText(t.x, t.y - 44, `${VEH[t.kind].ic} repaired! back to work`, '#9be3ff', 14); refreshUI(); }
     t.chomp = Math.max(0, (t.chomp || 0) - dt * 4);
     const fromP = Math.hypot(t.x - player.x, t.y - player.y);
-    const sp = 200 * Math.pow(1.08, state.lv.speed) * (fromP > 350 ? 1.8 : 1);
+    const sp = 200 * Math.pow(1.08, state.lv.speed) * (fromP > 350 ? 1.8 : 1) * stormSlow(t.x, t.y, true);
     if (t.down || state.buddyMode === 'sleep') {
       const hd = nearestDam(t.x, t.y), ang = 0.4 + i * 0.9;
       kitWalk(t, hd.x + Math.cos(ang) * (hd.r * 0.55), hd.y + Math.sin(ang) * (hd.r * 0.35) + 10, t.down ? 130 : sp, dt);
@@ -306,7 +308,9 @@ function kitWalk(b, tx, ty, sp, dt, stop = 6) {
   if (d < 0.5) return true;
   const step = Math.min(d, sp * swim(b.x, b.y) * dt);
   b.a = Math.atan2(dy, dx); b.x += dx / d * step; b.y += dy / d * step;
-  b.moving = true; b.walk += step * 0.08; cliffPush(b, 12);
+  b.moving = true; b.walk += step * 0.08;
+  if (stormIs('W') && !inSafeZone(b.x, b.y)) { const I = stormAt(b.x, b.y); b.x += Math.cos(windA) * 60 * I * dt; b.y += Math.sin(windA) * 60 * I * dt; }
+  cliffPush(b, 12);
   return !b.nav.fail;
 }
 
@@ -327,7 +331,7 @@ function biome(cx, cy) {
   const c = Math.cos(a), sn = Math.sin(a);
   // 4th powers, normalized: each direction owns its quadrant, with soft seams between them
   const N = Math.max(0, -sn) ** 4, E = Math.max(0, c) ** 4, S = Math.max(0, sn) ** 4, Wd = Math.max(0, -c) ** 4, sum = N + E + S + Wd;
-  b = { N: N / sum * k, E: E / sum * k, S: S / sum * k, W: Wd / sum * k };
+  b = { N: N / sum * k, E: E / sum * k, S: S / sum * k, W: Wd / sum * k, dir: { N: N / sum, E: E / sum, S: S / sum, W: Wd / sum } };
   b.base = 1 - k;
   biomeMemo.set(key, b);
   return b;
@@ -470,6 +474,8 @@ const state = {
   vown: { trucker: 0, harvester: 0 }, // vehicles built (crewed or parked)
   vlv: { trucker: 0, harvester: 0 },  // vehicle upgrade levels
   gear: Array(10).fill(0),
+  day: 0,      // days survived (storms come every STORM_EVERY)
+  storm: null, // { k: 'N'|'E'|'S'|'W', t: seconds left }
   equip: { armor: -1, weapon: -1 }, // GEAR index worn in each slot (-1 = none) // warrior gear levels, one per GEAR item (0 = not found yet)
   fam: { idle: 0, worker: 0, warrior: 0, trucker: 0, harvester: 0 }, // kits by job (truckers in 4s, harvesters in 8s)
   mates: 0,      // females found so far (each one is farther out)
@@ -649,6 +655,8 @@ function load() {
     if (s.fam) Object.assign(state.fam, s.fam);
     if (Array.isArray(s.vh)) { const [a, b, c, d] = s.vh; state.vown.trucker = a | 0; state.vown.harvester = b | 0; state.vlv.trucker = Math.min(VEH_MAX, c | 0); state.vlv.harvester = Math.min(VEH_MAX, d | 0); }
     if (Array.isArray(s.g)) s.g.forEach((l, i) => { if (i < state.gear.length) state.gear[i] = Math.max(0, Math.min(GEAR_MAX, l | 0)); }); // warrior gear (saves before gear have none)
+    state.day = s.dy | 0;
+    if (Array.isArray(s.st) && 'NESW'.includes(s.st[0]) && s.st[1] > 0) state.storm = { k: s.st[0], t: Math.min(CYCLE, s.st[1]) };
     if (Array.isArray(s.eq)) { state.equip.armor = s.eq[0]; state.equip.weapon = s.eq[1]; }
     else if (state.lv.buddy) state.fam.worker = state.lv.buddy; // old saves: bought buddies become workers
     delete state.lv.buddy;
@@ -668,7 +676,7 @@ function save() {
   const r = n => Math.round(n * 100) / 100;
   setCookie('db_save', encodeURIComponent(JSON.stringify({
     wood: r(state.wood), carry: r(state.carry), total: r(state.total), felledCount: state.felledCount,
-    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates, kv: 1, g: state.gear, eq: [state.equip.armor, state.equip.weapon], vh: [state.vown.trucker, state.vown.harvester, state.vlv.trucker, state.vlv.harvester],
+    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates, kv: 1, dy: state.day, st: state.storm ? [state.storm.k, Math.round(state.storm.t)] : 0, g: state.gear, eq: [state.equip.armor, state.equip.weapon], vh: [state.vown.trucker, state.vown.harvester, state.vlv.trucker, state.vlv.harvester],
     fem: state.females.map(f => [['wild', 'follow', 'nest'].indexOf(f.st), Math.round(f.x), Math.round(f.y), Math.round(f.t || 0)]), px: Math.round(state.px), py: Math.round(state.py),
   })));
   if (buildDirty || nurseries.length) { // nurseries tick, so their progress is written every save
@@ -1444,11 +1452,14 @@ function updateCycle(dt) {
   if (!warned && state.cycle >= DAY_LEN - 6 && state.cycle < DAY_LEN) {
     warned = true;
     floatText(player.x, player.y - 80, '🌙 Night is falling... get to the dam!', '#c9d6ff', 18);
+    if (!state.storm && (state.day + 1) % STORM_EVERY === 0) floatText(player.x, player.y - 106, '🌩️ A storm rolls in at dawn, in whichever biome you\'re in', '#ffe08a', 17);
   }
   if (isNight() && !nightSpawned) { spawnPack(); spawnHorde(); }
   if (state.cycle >= DAY_LEN + NIGHT_LEN / 2 && !hordeTwo) { hordeTwo = true; spawnHorde(); } // a second horde at midnight
   if (wasNight && !isNight()) {
     nightSpawned = false; warned = false; hordeTwo = false;
+    state.day++;
+    if (!state.storm && state.day % STORM_EVERY === 0) startStorm();
     if (zombies.some(z => z.night)) floatText(player.x, player.y - 110, '☀️ The zombies crumble in the sun', '#d4f5a8', 18);
     floatText(player.x, player.y - 80, '☀️ Morning! The wolves slink away.', '#fff3a0', 20);
     for (const w of wolves) w.leaving = true;
@@ -1848,6 +1859,11 @@ function warriorAI(b, dt) {
     const d = Math.hypot(z.x - b.x, z.y - b.y);
     if (d < best && (d < 300 || Math.hypot(z.x - player.x, z.y - player.y) < 600)) { best = d; foe = z; kind = 'zombie'; }
   }
+  for (const e of beasts) { // storm foes (a gator only once it surfaces)
+    if (e.leaving || (e.kind === 'gator' && e.st === 'lurk')) continue;
+    const d = Math.hypot(e.x - b.x, e.y - b.y);
+    if (d < best && (d < 300 || Math.hypot(e.x - player.x, e.y - player.y) < 600)) { best = d; foe = e; kind = 'beast'; }
+  }
   if (!foe) { // hunters: once they're after someone, or when they're close
     best = 460;
     for (const h of hunters) {
@@ -1935,6 +1951,7 @@ function foesNear(x, y, r) {
   for (const w of wolves) if (!w.leaving && Math.hypot(w.x - x, w.y - y) < r) out.push(w);
   for (const h of hunters) if (Math.hypot(h.x - x, h.y - y) < r) out.push(h);
   for (const e of eagles) if (e.alt < 0.5 && Math.hypot(e.x - x, e.y - y) < r) out.push(e);
+  for (const e of beasts) if (!e.leaving && !(e.kind === 'gator' && e.st === 'lurk') && Math.hypot(e.x - x, e.y - y) < r) out.push(e);
   return out;
 }
 // air: the musket can hit an eagle at any height
@@ -1944,6 +1961,7 @@ function hitFoe(f, amt, from, air) {
   else if (wolves.includes(f)) hitWolf(f, amt, from);
   else if (hunters.includes(f)) hitHunter(f, amt, from && from !== f ? from : player);
   else if (eagles.includes(f) && (air || f.alt < 0.5)) hitEagle(f, amt, from);
+  else if (beasts.includes(f)) hitBeast(f, amt, from);
 }
 const bolts = [];  // musket tracers
 const bombs = [];  // { x0, y0, x1, y1, t, dmg, by } in flight
@@ -1959,7 +1977,7 @@ function updateGearFx(dt) {
     shake = Math.max(shake, 3);
   }
   // burning foes (Torch)
-  for (const arr of [zombies, wolves, hunters, eagles]) for (const f of arr.slice()) {
+  for (const arr of [zombies, wolves, hunters, eagles, beasts]) for (const f of arr.slice()) {
     if (!(f.burnT > 0)) continue;
     f.burnT -= dt;
     f.burnAcc = (f.burnAcc || 0) + f.burnDps * dt * (arr === zombies ? 1.5 : 1);
@@ -2061,6 +2079,458 @@ function updateZombies(dt) {
     if (z.moving) { z.a = Math.atan2(z.vy, z.vx); z.walk += dt * Math.hypot(z.vx, z.vy) * 0.09; }
     // night hordes that fall far behind lurch back in from off-screen
     if (z.night && pd > 1500) { const a = Math.random() * 7; z.x = player.x + Math.cos(a) * 850; z.y = player.y + Math.sin(a) * 850; if (inSafeZone(z.x, z.y)) zombies.splice(i, 1); }
+  }
+}
+
+// ---------- weather ----------
+// Every STORM_EVERY-th day a storm rolls in at dawn and lasts one full day and night. It's regional:
+// it hits the biome (direction from home) you're standing in at dawn, and only that biome. Home's
+// core and the other three biomes stay calm, so you can walk out of it.
+//   N ❄️ Blizzard:     -25% speed on land, water freezes (no swim boost), white-out haze. Wolverines.
+//   E ⛈️ Thunderstorm: telegraphed lightning (40) that sets trees ablaze, mud slows vehicles 40%. Bears.
+//   S 🌫️ Flood & fog:  the river swells 2 cells each side, thick fog, dam healing halved. Gators.
+//   W 🌬️ Windstorm:    wind shoves you around, your pouch leaks 1%/s, trees blow over (30). Raccoons.
+const STORM_EVERY = 7;
+const STORMS = {
+  N: { ic: '❄️', nm: 'Blizzard', where: 'the snowy north', foe: 'wolverine' },
+  E: { ic: '⛈️', nm: 'Thunderstorm', where: 'the eastern pines', foe: 'bear' },
+  S: { ic: '🌫️', nm: 'Flood & Fog', where: 'the southern marsh', foe: 'gator' },
+  W: { ic: '🌬️', nm: 'Windstorm', where: 'the autumn west', foe: 'raccoon' },
+};
+// storm foes, next to the regulars (wolf 120 HP / 15 bite, zombie 220 / 6, eagle 260 / 25, hunter 420 / 40):
+const BEAST = {
+  wolverine: { ic: '🦡', hp: 180, dmg: 8,  cd: 0.5, sp: 205, aggro: 600, r: 12, every: 35 }, // fast, relentless nibbles
+  bear:      { ic: '🐻', hp: 600, dmg: 35, cd: 1.6, sp: 115, aggro: 520, r: 22, every: 55 }, // the tankiest foe, knocks you back
+  gator:     { ic: '🐊', hp: 300, dmg: 30, cd: 4,   sp: 150, aggro: 420, r: 16, every: 12 }, // lurks underwater, grabs swimmers
+  raccoon:   { ic: '🦝', hp: 90,  dmg: 0,  cd: 0,   sp: 235, aggro: 900, r: 11, every: 30 }, // steals wood and runs
+};
+const beasts = [], strikes = [], fires = new Map(), topples = [];
+let stormSpawnCd = 4, stormNext = 3, windA = Math.random() * 7, windTo = windA, windCd = 0, leakAcc = 0, leakNag = -9, flash = 0, stormHud = '';
+function stormRamp() { return state.storm ? Math.max(0, Math.min(1, (CYCLE - state.storm.t) / 6, state.storm.t / 6)) : 0; }
+// how hard the storm hits a cell: 0 outside its biome or near home, 1 deep inside
+function stormCell(cx, cy) {
+  if (!state.storm) return 0;
+  const b = biome(cx, cy), d = Math.hypot(cx, cy);
+  const w = b.dir[state.storm.k] * Math.max(0, Math.min(1, (d - 10) / 20));
+  return Math.max(0, Math.min(1, (w - 0.35) / 0.35)) * stormRamp();
+}
+function stormAt(x, y) { return state.storm ? stormCell(Math.floor(x / CELL), Math.floor(y / CELL)) : 0; }
+function stormIs(k) { return !!state.storm && state.storm.k === k; }
+function frozenAt(cx, cy) { return stormIs('N') && stormCell(cx, cy) > 0.5; }
+function floodAt(cx, cy) { return stormIs('S') && Math.abs(cx - Math.round(riverXf(cy))) <= 3 && stormCell(cx, cy) > 0.4; }
+// speed on land: snow drifts slow everyone, mud slows vehicles
+function stormSlow(x, y, veh) {
+  if (!state.storm) return 1;
+  const I = stormAt(x, y);
+  if (state.storm.k === 'N') return 1 - 0.25 * I;
+  if (state.storm.k === 'E' && veh) return 1 - 0.4 * I;
+  return 1;
+}
+const windV = () => [Math.cos(windA), Math.sin(windA)];
+function startStorm(k) {
+  if (!k) {
+    const b = biome(Math.floor(player.x / CELL), Math.floor(player.y / CELL));
+    k = ['N', 'E', 'S', 'W'].sort((p, q) => b.dir[q] - b.dir[p])[0];
+  }
+  state.storm = { k, t: CYCLE };
+  stormSpawnCd = 3; stormNext = 2;
+  const S = STORMS[k];
+  floatText(player.x, player.y - 110, `${S.ic} ${S.nm.toUpperCase()} hits ${S.where}!`, '#ffe08a', 24);
+  floatText(player.x, player.y - 82, `${BEAST[S.foe].ic} ${S.foe}s are out · it lasts a day and a night · leave the region to escape`, '#fff3dc', 14);
+  shake = Math.max(shake, 6);
+  save();
+}
+function endStorm() {
+  if (!state.storm) return;
+  const S = STORMS[state.storm.k];
+  state.storm = null;
+  for (const e of beasts) e.leaving = true;
+  strikes.length = 0; topples.length = 0;
+  floatText(player.x, player.y - 100, `☀️ The ${S.nm.toLowerCase()} has passed`, '#fff3a0', 20);
+  save();
+}
+function spawnBeast(kind, x, y) {
+  const B = BEAST[kind];
+  const e = { kind, x, y, hx: x, hy: y, vx: 0, vy: 0, a: Math.random() * 7, walk: 0, hp: B.hp, hurt: 0, biteCd: 1, bite: 0, target: null, st: kind === 'gator' ? 'lurk' : 'hunt', loot: 0, alpha: 1 };
+  beasts.push(e);
+  return e;
+}
+// a pack (or one gator) appears off-screen, deep in the storm
+function stormSpawn() {
+  const k = state.storm.k, kind = STORMS[k].foe, B = BEAST[kind], fam = famSize();
+  const want = kind === 'bear' ? Math.min(3, 1 + Math.floor(fam / 12)) : kind === 'wolverine' ? Math.min(6, 3 + Math.floor(fam / 10))
+    : kind === 'raccoon' ? Math.min(6, 3 + Math.floor(fam / 8)) : Math.min(7, 3 + Math.floor(fam / 10));
+  const have = beasts.filter(e => e.kind === kind && !e.leaving && Math.hypot(e.x - player.x, e.y - player.y) < 1400).length;
+  if (have >= want) return;
+  const n = kind === 'gator' ? 1 : kind === 'bear' ? 1 : Math.min(want - have, kind === 'raccoon' ? 3 : 4);
+  for (let tries = 0; tries < 40; tries++) {
+    const a = Math.random() * 7, dist = kind === 'gator' ? 380 + Math.random() * 400 : 700 + Math.random() * 250;
+    const x = player.x + Math.cos(a) * dist, y = player.y + Math.sin(a) * dist, cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+    if (stormCell(cx, cy) < 0.5 || isCliff(cx, cy) || inSafeZone(x, y) || allDams().some(d => Math.hypot(d.x - x, d.y - y) < d.r + 120)) continue;
+    if (kind === 'gator' ? !isWater(cx, cy) : isWater(cx, cy)) continue;
+    for (let i = 0; i < n; i++) spawnBeast(kind, x + (Math.random() - .5) * 70, y + (Math.random() - .5) * 70);
+    if (kind !== 'gator') floatText(player.x, player.y - 90, `${B.ic} ${n > 1 ? n + ' ' + kind + 's' : 'A ' + kind} in the storm!`, '#ffd0a0', 18);
+    return;
+  }
+}
+function updateStorm(dt) {
+  flash = Math.max(0, flash - dt * 3);
+  if (state.storm) {
+    state.storm.t -= dt;
+    if (state.storm.t <= 0) endStorm();
+  }
+  const I = state.storm ? stormAt(player.x, player.y) : 0, k = state.storm && state.storm.k;
+  if (state.storm && I > 0.4 && (stormSpawnCd -= dt) <= 0) { stormSpawnCd = BEAST[STORMS[k].foe].every; stormSpawn(); }
+  // ⛈️ lightning: a glowing circle, then the bolt
+  if (k === 'E' && I > 0.3 && (stormNext -= dt) <= 0) {
+    stormNext = 2.2 + Math.random() * 1.8;
+    for (let tries = 0; tries < 8; tries++) {
+      const tg = beaverTargets().filter(t => Math.hypot(t.x - player.x, t.y - player.y) < 400);
+      const aim = Math.random() < 0.35 && tg.length ? tg[Math.floor(Math.random() * tg.length)] : null;
+      const a = Math.random() * 7, r = aim ? Math.random() * 30 : 60 + Math.random() * 340;
+      const x = (aim ? aim.x : player.x) + Math.cos(a) * r, y = (aim ? aim.y : player.y) + Math.sin(a) * r;
+      if (stormAt(x, y) < 0.3 || inSafeZone(x, y)) continue;
+      strikes.push({ x, y, t: 0 }); break;
+    }
+  }
+  for (let i = strikes.length - 1; i >= 0; i--) {
+    const s = strikes[i]; s.t += dt;
+    if (s.t >= 1 && !s.hit) {
+      s.hit = true; flash = 1;
+      if (Math.hypot(s.x - player.x, s.y - player.y) < 900) shake = Math.max(shake, 8);
+      for (const t of beaverTargets()) if (Math.hypot(t.x - s.x, t.y - s.y) < 50) hurtBeaver(t, 40);
+      for (const f of foesNear(s.x, s.y, 50)) hitFoe(f, 60, null);
+      const tr = nearbyTrees(s.x, s.y, 60)[0];
+      if (tr) igniteTree(tr);
+      for (let j = 0; j < 20; j++) { const a = Math.random() * 7, v = 60 + Math.random() * 180; parts.push({ x: s.x, y: s.y - 6, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60, life: 0.4 + Math.random() * 0.3, t: 0, c: j % 2 ? '#fff6b0' : '#9fd8ff', s: 3 }); }
+    }
+    if (s.t > 1.3) strikes.splice(i, 1);
+  }
+  // 🔥 burning trees: they burn down (no wood) and can catch the trees next to them
+  for (const [key, f] of fires) {
+    f.t += dt;
+    if (Math.random() < 0.5) parts.push({ x: f.x + (Math.random() - .5) * 26, y: f.y - 20 - Math.random() * 30, vx: (Math.random() - .5) * 20, vy: -60, life: 0.5, t: 0, c: Math.random() < 0.3 ? '#555' : Math.random() < 0.5 ? '#ff8a3d' : '#ffe14d', s: 3 + Math.random() * 3 });
+    if (f.t > 2.5 && !f.spread) {
+      f.spread = true;
+      if (fires.size < 24) for (const n of nearbyTrees(f.x, f.y, CELL * 1.5)) if (!fires.has(n.key) && Math.random() < 0.3) igniteTree(n);
+    }
+    if ((f.hurtCd = (f.hurtCd || 0) - dt) <= 0) { f.hurtCd = 0.5; for (const t of beaverTargets()) if (Math.hypot(t.x - f.x, t.y - f.y) < 34) hurtBeaver(t, 5); }
+    if (f.t >= 5) {
+      fires.delete(key);
+      if (!state.felled.has(key)) { state.felled.add(key); hp.delete(key); }
+      for (let j = 0; j < 14; j++) chip(f.x + (Math.random() - .5) * 30, f.y - Math.random() * 20, j % 2 ? '#333' : '#6b4423');
+    }
+  }
+  // 🌬️ wind: shoves you, empties your pouch, blows trees over
+  if (k === 'W') {
+    if ((windCd -= dt) <= 0) { windCd = 14 + Math.random() * 8; windTo = windA + (Math.random() - .5) * 2.6; }
+    windA += (windTo - windA) * Math.min(1, dt * 0.6);
+    const [wx, wy] = windV();
+    if (I > 0 && !inSafeZone(player.x, player.y)) {
+      moveCollide(player, player.x + wx * 80 * I * dt, player.y + wy * 80 * I * dt, 16);
+      if (state.carry > 0) {
+        const lose = state.carry * 0.01 * I * dt; state.carry -= lose; leakAcc += lose;
+        if (Math.random() < dt * 10) parts.push({ x: player.x, y: player.y - 16, vx: wx * 160 + (Math.random() - .5) * 40, vy: wy * 160 - 40, life: 0.6, t: 0, c: '#b07a3a', s: 3 });
+        if (leakAcc >= 1 && now - leakNag > 2) { leakNag = now; floatText(player.x, player.y - 46, `🍂 -${fmt(leakAcc)} blown away`, '#ffb38a', 13); leakAcc = 0; }
+      }
+    }
+    for (const b of buddies) if (b.carry > 0 && !inSafeZone(b.x, b.y)) b.carry -= b.carry * 0.01 * stormAt(b.x, b.y) * dt;
+    if (I > 0.3 && (stormNext -= dt) <= 0) {
+      stormNext = 2.5 + Math.random() * 2.5;
+      const cand = nearbyTrees(player.x, player.y, 340).filter(t => t.t >= 1 && !fires.has(t.key) && !topples.some(o => o.tr.key === t.key) && stormAt(t.x, t.y) > 0.3);
+      if (cand.length) { const tr = cand[Math.floor(Math.random() * cand.length)]; topples.push({ tr, t: 0, dir: wx >= 0 ? 1 : -1 }); }
+    }
+  }
+  for (let i = topples.length - 1; i >= 0; i--) {
+    const o = topples[i]; o.t += dt;
+    if (o.t < 1.2) continue;
+    topples.splice(i, 1);
+    const tr = o.tr;
+    if (state.felled.has(tr.key)) continue;
+    state.felled.add(tr.key); hp.delete(tr.key);
+    falling.push({ ...tr, dir: o.dir, t0: now, storm: true });
+    const L = TYPES[tr.t].r * 2.2;
+    for (const t of beaverTargets()) {
+      const dx = (t.x - tr.x) * o.dir, dy = t.y - tr.y;
+      if (dx > -10 && dx < L && Math.abs(dy) < 30) hurtBeaver(t, 30);
+    }
+    if (Math.hypot(tr.x - player.x, tr.y - player.y) < 600) shake = Math.max(shake, 5);
+  }
+  updateBeasts(dt);
+  // HUD badge
+  let txt = '';
+  if (state.storm) {
+    const S = STORMS[state.storm.k];
+    txt = `${S.ic} ${S.nm} in ${S.where} · ${fmtT(state.storm.t)}${I > 0.05 ? ' · YOU\'RE IN IT' : ''}`;
+  } else {
+    const left = STORM_EVERY - (state.day % STORM_EVERY);
+    if (left <= 2) txt = `🌩️ Storm ${left === 1 ? 'tomorrow' : 'in 2 days'} (hits whichever biome you're in)`;
+  }
+  if (txt !== stormHud) {
+    stormHud = txt;
+    const el = document.getElementById('storm');
+    el.textContent = txt; el.classList.toggle('hidden', !txt); el.classList.toggle('in', I > 0.05);
+  }
+}
+function igniteTree(t) {
+  if (fires.has(t.key) || state.felled.has(t.key)) return;
+  fires.set(t.key, { x: t.x, y: t.y, t: 0 });
+}
+// ---------- storm foes ----------
+function hitBeast(e, amt, from) {
+  if (e.kind === 'gator' && e.st === 'lurk') return; // underwater: can't be reached
+  e.hp -= amt; e.hurt = 0.18; e.taken = (e.taken || 0) + amt;
+  if (from && from !== e && e.kind !== 'bear') { const dx = e.x - from.x, dy = e.y - from.y, d = Math.hypot(dx, dy) || 1; e.vx += dx / d * 60; e.vy += dy / d * 60; }
+  floatText(e.x, e.y - 34, '-' + fmt(amt), '#ffd0a0', 13);
+  for (let i = 0; i < 2; i++) chip(e.x, e.y - 8, e.kind === 'gator' ? '#4f6b3a' : '#6b4a2a');
+  if (e.hp > 0) return;
+  beasts.splice(beasts.indexOf(e), 1);
+  if (e.hold) release(e);
+  for (let i = 0; i < 14; i++) chip(e.x + (Math.random() - .5) * 30, e.y - Math.random() * 14, i % 2 ? '#8b5a2b' : '#4a2c14');
+  if (e.loot > 0) {
+    const back = Math.round(e.loot * 1.5);
+    state.wood += back;
+    floatText(e.x, e.y - 50, `🦝 caught! +${fmt(back)} 🪵 back to the stash (+50%)`, '#7fffa0', 17);
+  } else floatText(e.x, e.y - 46, `${BEAST[e.kind].ic} ${e.kind} down!`, '#fff3a0', 16);
+  refreshUI();
+}
+function release(e) {
+  e.hold = null; e.st = 'rest'; e.restT = 3; e.biteCd = BEAST.gator.cd;
+}
+function updateBeasts(dt) {
+  if (!beasts.length) return;
+  const targets = beaverTargets();
+  for (let i = beasts.length - 1; i >= 0; i--) {
+    const e = beasts[i], B = BEAST[e.kind];
+    e.biteCd -= dt; e.bite = Math.max(0, e.bite - dt * 4); e.hurt = Math.max(0, e.hurt - dt);
+    const pd = Math.hypot(e.x - player.x, e.y - player.y);
+    if (pd > 1900) { beasts.splice(i, 1); continue; }
+    let tx = e.hx, ty = e.hy, sp = B.sp * 0.5;
+    if (e.leaving) { // storm's over: off they go
+      if (e.hold) release(e);
+      e.alpha -= dt * 0.4;
+      if (e.alpha <= 0) { beasts.splice(i, 1); continue; }
+      tx = e.x + (e.x - player.x); ty = e.y + (e.y - player.y); sp = B.sp;
+    } else if (e.kind === 'gator') {
+      // lurks underwater; surfaces only to grab a swimmer, holds on, then rests on the surface (vulnerable)
+      if (e.st === 'rest') { e.restT -= dt; sp = 0; if (e.restT <= 0) { e.st = 'lurk'; e.taken = 0; } }
+      else if (e.st === 'grab') {
+        const t = e.hold, alive = t && (t === player || buddies.includes(t) || vehicles.includes(t));
+        e.holdT += dt; sp = 0;
+        if (!alive || e.taken >= 60 || e.holdT > (t === player ? 2 : 8) || inSafeZone(e.x, e.y)) { if (alive && e.taken >= 60) floatText(e.x, e.y - 40, '🐊 lets go!', '#fff3a0', 15); release(e); }
+        else {
+          t.x = e.x + Math.cos(e.a) * 18; t.y = e.y + Math.sin(e.a) * 18;
+          if (t !== player && !t.truck) { e.dps = (e.dps || 0) + 6 * dt; if (e.dps >= 3) { hurtBeaver(t, Math.floor(e.dps), e); e.dps -= Math.floor(e.dps); } }
+        }
+      } else {
+        if (!e.target || !targets.includes(e.target) || Math.random() < dt) {
+          e.target = null; let best = B.aggro;
+          for (const t of targets) { if (t.truck || !isWater(Math.floor(t.x / CELL), Math.floor(t.y / CELL))) continue; /* swimmers only, not vehicles */ const d = Math.hypot(t.x - e.x, t.y - e.y); if (d < best) { best = d; e.target = t; } }
+        }
+        if (e.target) {
+          tx = e.target.x; ty = e.target.y; sp = B.sp;
+          if (Math.hypot(tx - e.x, ty - e.y) < 30 && e.biteCd <= 0 && !inSafeZone(tx, ty)) {
+            e.st = 'grab'; e.hold = e.target; e.holdT = 0; e.taken = 0; e.bite = 1;
+            hurtBeaver(e.target, e.target === player ? B.dmg : 10, e); // you take the full bite; a kit gets ~6s to be rescued
+            floatText(e.x, e.y - 44, e.target === player ? '🐊 CHOMP! Got you!' : '🐊 A gator grabbed a kit! Help!', '#ff8a6b', 17);
+            shake = Math.max(shake, 5);
+          }
+        } else { e.walk += dt; tx = e.hx + Math.cos(e.walk * 0.3) * 120; ty = e.hy + Math.sin(e.walk * 0.4) * 120; }
+      }
+    } else if (e.kind === 'raccoon') {
+      // sneak up on the fullest pouch (yours, a worker's) or a dam's stash, grab some wood, run for the trees
+      if (e.st === 'flee') {
+        tx = e.x + (e.x - player.x); ty = e.y + (e.y - player.y); sp = B.sp;
+        if (pd > 1150) { beasts.splice(i, 1); floatText(player.x, player.y - 70, `🦝 A raccoon got away with ${fmt(e.loot)} 🪵`, '#ff8a6b', 15); continue; }
+      } else {
+        let goal = null, best = B.aggro;
+        if (state.carry > 15 && !inSafeZone(player.x, player.y) && pd < best) { best = pd; goal = player; }
+        for (const b of buddies) { if (b.carry > 5 && !inSafeZone(b.x, b.y)) { const d = Math.hypot(b.x - e.x, b.y - e.y); if (d < best) { best = d; goal = b; } } }
+        const dm = nearestDam(e.x, e.y);
+        if (!goal && state.wood > 50 && Math.hypot(dm.x - e.x, dm.y - e.y) < 1500) goal = dm;
+        if (goal) {
+          sp = B.sp * 0.85;
+          if (goal === dm) {
+            const a = Math.atan2(e.y - dm.y, e.x - dm.x); tx = dm.x + Math.cos(a) * (dm.r + 10); ty = dm.y + Math.sin(a) * (dm.r + 10);
+            if (Math.hypot(tx - e.x, ty - e.y) < 26) { const take = Math.min(600, Math.round(state.wood * 0.03)); state.wood -= take; e.loot = take; e.st = 'flee'; floatText(e.x, e.y - 40, `🦝 Stole ${fmt(take)} 🪵 from the stash!`, '#ff8a6b', 16); refreshUI(); }
+          } else {
+            tx = goal.x; ty = goal.y;
+            if (Math.hypot(tx - e.x, ty - e.y) < 26) {
+              if (goal === player) { const take = Math.min(state.carry, Math.max(10, state.carry * 0.3)); state.carry -= take; e.loot = take; }
+              else { const take = Math.min(goal.carry, Math.max(5, goal.carry * 0.5)); goal.carry -= take; e.loot = take; }
+              e.st = 'flee'; floatText(e.x, e.y - 40, `🦝 Snatched ${fmt(e.loot)} 🪵!`, '#ff8a6b', 16);
+            }
+          }
+        }
+      }
+    } else { // wolverines and bears hunt beavers, but won't follow them out of the storm
+      if (!e.target || !targets.includes(e.target) || Math.random() < dt * 0.5) {
+        e.target = null; let best = B.aggro;
+        for (const t of targets) { const d = Math.hypot(t.x - e.x, t.y - e.y); if (d < best && stormAt(t.x, t.y) > 0.05) { best = d; e.target = t; } }
+      }
+      if (e.target) {
+        tx = e.target.x; ty = e.target.y; sp = B.sp;
+        if (Math.hypot(tx - e.x, ty - e.y) < B.r + 16 && e.biteCd <= 0) {
+          e.biteCd = B.cd; e.bite = 1; hurtBeaver(e.target, B.dmg, e);
+          if (e.kind === 'bear' && !e.target.truck) { // a swipe that sends you flying
+            const t = e.target, dx = t.x - e.x, dy = t.y - e.y, d = Math.hypot(dx, dy) || 1;
+            moveCollide(t, t.x + dx / d * 60, t.y + dy / d * 60, 12);
+          }
+        }
+      } else { e.walk += dt * 0.2; tx = e.hx + Math.cos(e.walk + i) * 150; ty = e.hy + Math.sin(e.walk + i) * 150; }
+    }
+    // move
+    const dx = tx - e.x, dy = ty - e.y, d = Math.hypot(dx, dy) || 1, go = d > 6 ? sp : 0;
+    e.vx += (dx / d * go - e.vx) * Math.min(1, dt * 5); e.vy += (dy / d * go - e.vy) * Math.min(1, dt * 5);
+    const wade = e.kind === 'gator' ? 1 : inWaterAt(e.x, e.y) ? 0.6 : 1;
+    const nx = e.x + e.vx * wade * dt, ny = e.y + e.vy * wade * dt;
+    if (e.kind === 'gator') { if (isWater(Math.floor(nx / CELL), Math.floor(ny / CELL))) { e.x = nx; e.y = ny; } else { e.vx *= -0.3; e.vy *= -0.3; } }
+    else moveCollide(e, nx, ny, B.r);
+    if (!e.leaving && e.st !== 'grab') pushOutOfZones(e, B.r + 4);
+    e.moving = Math.hypot(e.vx, e.vy) > 8;
+    if (e.moving && e.st !== 'grab') { e.a = Math.atan2(e.vy, e.vx); e.walk += dt * Math.hypot(e.vx, e.vy) * 0.08; }
+  }
+}
+function drawBeast(e) {
+  ctx.save(); ctx.globalAlpha = Math.max(0, e.alpha);
+  ctx.translate(e.x, e.y);
+  const B = BEAST[e.kind], st = Math.sin(e.walk) * (e.moving ? 4 : 0);
+  if (e.kind === 'gator' && e.st === 'lurk') { // just eyes and a wake
+    ctx.rotate(e.a);
+    ctx.strokeStyle = 'rgba(220,240,255,0.5)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-34, -12); ctx.lineTo(6, 0); ctx.lineTo(-34, 12); ctx.stroke();
+    ctx.fillStyle = '#4f6b3a'; ctx.beginPath(); ctx.ellipse(6, -5, 4, 3, 0, 0, 7); ctx.ellipse(6, 5, 4, 3, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#ffe14d'; ctx.beginPath(); ctx.arc(7, -5, 1.6, 0, 7); ctx.arc(7, 5, 1.6, 0, 7); ctx.fill();
+    ctx.restore(); return;
+  }
+  ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(0, 6, B.r * 1.9, B.r * 0.7, 0, 0, 7); ctx.fill();
+  ctx.translate(0, -5); ctx.rotate(e.a);
+  if (e.hurt > 0) ctx.filter = 'brightness(1.8)';
+  if (e.kind === 'gator') {
+    const jaw = e.st === 'grab' ? 0.35 : e.bite * 0.4;
+    ctx.fillStyle = '#3f5a2e';
+    ctx.fillRect(-14 + st, -14, 7, 6); ctx.fillRect(-14 - st, 8, 7, 6); ctx.fillRect(8 - st, -14, 7, 6); ctx.fillRect(8 + st, 8, 7, 6);
+    ctx.beginPath(); ctx.moveTo(-20, -6); ctx.quadraticCurveTo(-44, Math.sin(e.walk) * 6, -58, 0); ctx.quadraticCurveTo(-44, Math.sin(e.walk) * 6 + 4, -20, 6); ctx.fill();
+    ctx.fillStyle = '#4f6b3a'; ctx.beginPath(); ctx.ellipse(-2, 0, 24, 11, 0, 0, 7); ctx.fill();
+    ctx.save(); ctx.translate(20, 0);
+    ctx.rotate(-jaw); ctx.fillStyle = '#4f6b3a'; ctx.beginPath(); ctx.roundRect(0, -6, 24, 6, 3); ctx.fill(); ctx.restore();
+    ctx.save(); ctx.translate(20, 0); ctx.rotate(jaw); ctx.fillStyle = '#5d7a45'; ctx.beginPath(); ctx.roundRect(0, 0, 24, 6, 3); ctx.fill(); ctx.restore();
+    ctx.fillStyle = '#2f4422'; for (let k = -3; k <= 2; k++) { ctx.beginPath(); ctx.arc(k * 6, 0, 2, 0, 7); ctx.fill(); }
+    ctx.fillStyle = '#ffe14d'; ctx.beginPath(); ctx.arc(20, -6, 2.2, 0, 7); ctx.arc(20, 6, 2.2, 0, 7); ctx.fill();
+  } else {
+    const look = { wolverine: ['#3a2a1e', '#2a1d14', '#c89a5a', 1], bear: ['#6b4423', '#4a2c14', '#8b5a2b', 1.75], raccoon: ['#8d8d92', '#5d5d62', '#d8d8d8', 0.9] }[e.kind];
+    const [body, dark, accent, s] = look;
+    ctx.scale(s, s);
+    ctx.fillStyle = dark;
+    ctx.fillRect(-12 + st, -10, 6, 4); ctx.fillRect(-12 - st, 6, 6, 4); ctx.fillRect(6 - st, -10, 6, 4); ctx.fillRect(6 + st, 6, 6, 4);
+    if (e.kind === 'raccoon') { // ringed tail
+      for (let k = 0; k < 4; k++) { ctx.fillStyle = k % 2 ? '#3b3b3e' : '#a8a8ad'; ctx.beginPath(); ctx.ellipse(-16 - k * 5, Math.sin(e.walk * 0.5) * 2, 3.5, 4.5, 0, 0, 7); ctx.fill(); }
+    } else { ctx.fillStyle = body; ctx.beginPath(); ctx.ellipse(-16, 0, e.kind === 'bear' ? 4 : 8, e.kind === 'bear' ? 3 : 4, 0, 0, 7); ctx.fill(); }
+    ctx.fillStyle = body; ctx.beginPath(); ctx.ellipse(0, 0, 15, 10, 0, 0, 7); ctx.fill();
+    if (e.kind === 'wolverine') { ctx.fillStyle = accent; ctx.beginPath(); ctx.ellipse(-2, -7, 11, 2, 0, 0, 7); ctx.ellipse(-2, 7, 11, 2, 0, 0, 7); ctx.fill(); }
+    ctx.fillStyle = body; ctx.beginPath(); ctx.arc(15 + e.bite * 4, 0, 8, 0, 7); ctx.fill();
+    ctx.fillStyle = dark; ctx.beginPath(); ctx.arc(12, -7, 3, 0, 7); ctx.arc(12, 7, 3, 0, 7); ctx.fill();
+    if (e.kind === 'raccoon') { ctx.fillStyle = '#222'; ctx.fillRect(15, -6, 5, 12); ctx.fillStyle = '#eee'; ctx.beginPath(); ctx.arc(22, 0, 3, 0, 7); ctx.fill(); }
+    else { ctx.fillStyle = accent; ctx.beginPath(); ctx.arc(22 + e.bite * 4, 0, 3.5, 0, 7); ctx.fill(); }
+    ctx.fillStyle = '#111'; ctx.beginPath(); ctx.arc(24 + e.bite * 4, 0, 1.6, 0, 7); ctx.fill();
+    if (e.kind === 'raccoon' && e.loot > 0) { ctx.fillStyle = '#c2a06a'; ctx.beginPath(); ctx.arc(-4, 0, 7, 0, 7); ctx.fill(); ctx.fillStyle = '#8b5a2b'; ctx.fillRect(-8, -2, 8, 3); }
+  }
+  ctx.filter = 'none';
+  ctx.restore();
+  if (e.hp < B.hp) {
+    const w = Math.max(30, B.r * 2.4), y = e.y - B.r * 1.4 - 22;
+    ctx.fillStyle = '#0008'; ctx.fillRect(e.x - w / 2, y, w, 4);
+    ctx.fillStyle = '#ffb347'; ctx.fillRect(e.x - w / 2, y, w * Math.max(0, e.hp) / B.hp, 4);
+  }
+  if (e.kind === 'raccoon' && e.loot > 0) {
+    ctx.font = '900 11px Trebuchet MS, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#3b2412';
+    const l = `🪵${fmt(e.loot)}`; ctx.strokeText(l, e.x, e.y - 30); ctx.fillStyle = '#ffd98a'; ctx.fillText(l, e.x, e.y - 30);
+  }
+}
+// world-space storm marks: ice and floods on the ground, lightning circles, fires, toppling-tree warnings
+function drawStormGround(c0x, c1x, c0y, c1y) {
+  if (!state.storm) return;
+  const k = state.storm.k;
+  if (k === 'N' || k === 'S') for (let cy = c0y; cy <= c1y; cy++) for (let cx = c0x; cx <= c1x; cx++) {
+    if (k === 'N') {
+      if (!isWater(cx, cy) || !frozenAt(cx, cy)) continue;
+      ctx.fillStyle = `rgba(226,240,250,${0.85 * Math.min(1, stormCell(cx, cy) * 1.5)})`;
+      ctx.fillRect(cx * CELL - 0.5, cy * CELL - 0.5, CELL + 1, CELL + 1);
+      if (hash(cx, cy, 71) < 0.3) { ctx.strokeStyle = 'rgba(150,180,200,0.6)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(cx * CELL + 10, cy * CELL + 14); ctx.lineTo(cx * CELL + 30, cy * CELL + 30); ctx.lineTo(cx * CELL + 44, cy * CELL + 26); ctx.stroke(); }
+    } else if (floodAt(cx, cy) && Math.abs(cx - Math.round(riverXf(cy))) > 1) {
+      ctx.fillStyle = 'rgba(80,130,150,0.85)';
+      ctx.beginPath(); ctx.roundRect(cx * CELL - 4, cy * CELL - 4, CELL + 8, CELL + 8, 16); ctx.fill();
+    }
+  }
+}
+function drawStormFx() {
+  for (const s of strikes) {
+    if (s.t < 1) {
+      const k = s.t;
+      ctx.fillStyle = `rgba(255,240,140,${0.12 + k * 0.25})`; ctx.strokeStyle = `rgba(255,250,200,${0.5 + k * 0.5})`; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(s.x, s.y, 50, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(s.x, s.y, 50 * (1 - k), 0, 7); ctx.stroke();
+    } else { // the bolt
+      const a = 1 - (s.t - 1) / 0.3;
+      ctx.strokeStyle = `rgba(255,255,230,${a})`; ctx.lineWidth = 5; ctx.beginPath();
+      let x = s.x + (hash(s.x | 0, s.y | 0, 1) - 0.5) * 80, y = s.y - 700; ctx.moveTo(x, y);
+      for (let j = 1; j <= 10; j++) { x = s.x + (j < 10 ? (hash(j, s.x | 0, 2) - 0.5) * 60 : 0); y = s.y - 700 + j * 70; ctx.lineTo(x, y); }
+      ctx.stroke(); ctx.lineWidth = 2; ctx.strokeStyle = `rgba(160,210,255,${a})`; ctx.stroke();
+    }
+  }
+  for (const [, f] of fires) {
+    const fl = 0.8 + Math.sin(now * 20 + f.x) * 0.2;
+    ctx.fillStyle = 'rgba(255,120,30,0.35)'; ctx.beginPath(); ctx.arc(f.x, f.y - 30, 34 * fl, 0, 7); ctx.fill();
+    ctx.fillStyle = '#ff8a3d'; ctx.beginPath(); ctx.ellipse(f.x, f.y - 34, 14 * fl, 26 * fl, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#ffe14d'; ctx.beginPath(); ctx.ellipse(f.x, f.y - 26, 7 * fl, 14 * fl, 0, 0, 7); ctx.fill();
+  }
+  for (const o of topples) { // the shadow of where it'll land
+    const L = TYPES[o.tr.t].r * 2.2, p = Math.min(1, o.t / 1.2);
+    ctx.fillStyle = `rgba(120,20,10,${0.15 + p * 0.3})`; ctx.strokeStyle = `rgba(255,120,90,${0.5 + p * 0.5})`; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(o.dir > 0 ? o.tr.x - 10 : o.tr.x - L, o.tr.y - 30, L + 10, 60, 14); ctx.fill(); ctx.stroke();
+    // the tree sways
+    const sw = Math.sin(now * 18) * 3 * p;
+    ctx.fillStyle = '#fff3dc'; ctx.font = '900 12px Trebuchet MS, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('⚠️', o.tr.x + sw, o.tr.y - TYPES[o.tr.t].r * 2 - 6);
+  }
+}
+// screen-space weather: snow, rain, fog and leaves, thickest where the storm is
+let stormFade = 0;
+function drawStormSky() {
+  const I = state.storm ? stormAt(player.x, player.y) : 0;
+  stormFade += (I - stormFade) * 0.05;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (flash > 0 && stormIs('E')) { ctx.fillStyle = `rgba(255,255,240,${flash * 0.35 * Math.max(0.3, stormFade)})`; ctx.fillRect(0, 0, W, H); }
+  const f = stormFade;
+  if (f < 0.02 || !state.storm) return;
+  const k = state.storm.k, R = Math.min(W, H);
+  if (k === 'N' || k === 'S') { // white-out / fog: you only see what's close
+    const col = k === 'N' ? '235,242,250' : '150,165,150';
+    const g = ctx.createRadialGradient(W / 2, H / 2, R * (k === 'N' ? 0.28 : 0.2), W / 2, H / 2, R * 0.75);
+    g.addColorStop(0, `rgba(${col},0)`); g.addColorStop(1, `rgba(${col},${(k === 'N' ? 0.85 : 0.93) * f})`);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
+  if (k === 'E') { ctx.fillStyle = `rgba(20,24,45,${0.3 * f})`; ctx.fillRect(0, 0, W, H); }
+  const n = Math.round((k === 'S' ? 0 : 140) * f);
+  const [wx, wy] = windV();
+  for (let i = 0; i < n; i++) {
+    const h1 = hash(i, 1, 301), h2 = hash(i, 2, 302), h3 = hash(i, 3, 303);
+    if (k === 'N') { // snowflakes drifting down
+      const x = ((h1 * W + now * (30 + h3 * 40) + Math.sin(now + i) * 20) % W + W) % W, y = ((h2 * H + now * (60 + h3 * 80)) % H + H) % H;
+      ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.beginPath(); ctx.arc(x, y, 1.5 + h3 * 2.5, 0, 7); ctx.fill();
+    } else if (k === 'E') { // rain streaks
+      const x = ((h1 * W - now * 120) % W + W) % W, y = ((h2 * H + now * (700 + h3 * 300)) % H + H) % H;
+      ctx.strokeStyle = 'rgba(170,200,255,0.45)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 5, y + 16); ctx.stroke();
+    } else if (k === 'W') { // leaves flying with the wind
+      const sp = 260 + h3 * 200, x = ((h1 * W + now * sp * wx) % W + W) % W, y = ((h2 * H + now * sp * wy + Math.sin(now * 3 + i) * 10) % H + H) % H;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(now * 6 + i);
+      ctx.fillStyle = AUTUMN[i % AUTUMN.length][0]; ctx.beginPath(); ctx.ellipse(0, 0, 5, 2.5, 0, 0, 7); ctx.fill(); ctx.restore();
+    }
+  }
+  if (k === 'W') { // a wind arrow so you know which way it's pushing
+    ctx.save(); ctx.translate(W / 2, 196); ctx.rotate(windA); ctx.globalAlpha = 0.5 * f;
+    ctx.fillStyle = '#fff3dc'; ctx.beginPath(); ctx.moveTo(26, 0); ctx.lineTo(4, -12); ctx.lineTo(4, -5); ctx.lineTo(-24, -5); ctx.lineTo(-24, 5); ctx.lineTo(4, 5); ctx.lineTo(4, 12); ctx.fill();
+    ctx.restore();
   }
 }
 
@@ -2300,6 +2770,7 @@ function fell(t, dir, chained, by) {
 function onFallLanded(f) {
   const T = TYPES[f.t];
   for (let i = 0; i < 8 + f.t * 4; i++) chip(f.x + f.dir * T.r * 1.6 * Math.random(), f.y - Math.random() * 10, i % 2 ? '#8b5a2b' : f.t === 2 ? '#e9e4d6' : '#5fa04a');
+  if (f.storm) return; // blown over by the wind: no TIMBER chain, no wood
   // TIMBER! domino
   if (Math.random() < state.lv.timber * 0.06) {
     const cand = nearbyTrees(f.x + f.dir * CELL, f.y, CELL * 0.9).filter(t => t.t <= f.t + 1);
@@ -2346,7 +2817,7 @@ function update(dt) {
   if (ml > 0) {
     mx /= ml; my /= ml;
     const inWater = inWaterAt(player.x, player.y);
-    const sp = 170 * Math.pow(1.08, state.lv.speed) * (inWater ? SWIM : 1) * weightMult();
+    const sp = 170 * Math.pow(1.08, state.lv.speed) * (inWater ? SWIM : stormSlow(player.x, player.y)) * weightMult();
     if (inWater && Math.random() < dt * 14) parts.push({ x: player.x - mx * 18 + (Math.random() - .5) * 14, y: player.y - my * 18 + 4, vx: -mx * 40 + (Math.random() - .5) * 30, vy: -my * 40 - 30, life: 0.4, t: 0, c: 'rgba(220,240,255,0.8)', s: 3 }); // wake
     moveCollide(player, player.x + mx * sp * dt, player.y + my * sp * dt, 16);
     player.a = Math.atan2(my, mx);
@@ -2368,7 +2839,7 @@ function update(dt) {
   // healing: fast at the dam, slow trickle elsewhere once you've been left alone a bit
   const atDam = inSafeZone(player.x, player.y);
   if (player.hp < MAX_HP) {
-    const rate = atDam ? 40 : now - hurtT > 4 ? 2 : 0;
+    const rate = atDam ? 40 * (stormIs('S') ? 1 - 0.5 * stormAt(player.x, player.y) : 1) : now - hurtT > 4 ? 2 : 0; // the flood halves dam healing
     player.hp = Math.min(MAX_HP, player.hp + rate * dt);
   }
   state.hp = player.hp;
@@ -2431,7 +2902,7 @@ function update(dt) {
     if (isVehJob(b.job)) continue; // they ride in their vehicle (updateTrucks moves them)
     const MX = maxHpOf(b);
     b.chomp = Math.max(0, b.chomp - dt * 5); b.jab = Math.max(0, b.jab - dt * 4); b.jabCd -= dt;
-    if (inSafeZone(b.x, b.y)) b.hp = Math.min(MX, b.hp + 25 * dt);
+    if (inSafeZone(b.x, b.y)) b.hp = Math.min(MX, b.hp + 25 * (stormIs('S') ? 1 - 0.5 * stormAt(b.x, b.y) : 1) * dt);
     mossHeal(b, dt);
     if (b.down && b.hp >= MX) { b.down = false; b.target = null; }
     if (b.down || state.buddyMode === 'sleep' || b.job === 'idle') {
@@ -2496,6 +2967,7 @@ function update(dt) {
   updateHunters(dt);
   updateMate(dt);
   updateNurseries(dt);
+  updateStorm(dt);
   updateDigging();
   updateBlasts(dt);
   updateLeavers(dt);
@@ -3256,6 +3728,7 @@ function draw() {
     ctx.beginPath(); ctx.moveTo(x - 8, y); ctx.lineTo(x + 8, y); ctx.stroke();
   }
   for (const d of nearDams) drawDam(d);
+  drawStormGround(c0x, c1x, c0y, c1y);
   for (const n of nurseries) if (Math.abs(n.x - player.x) < VW() && Math.abs(n.y - player.y) < VH()) drawNursery(n);
 
   // stumps
@@ -3342,6 +3815,7 @@ function draw() {
   for (const z of zombies) if (Math.abs(z.x - player.x) < VW() / 2 + 60 && Math.abs(z.y - player.y) < VH() / 2 + 60) sprites.push({ y: z.y, f: () => drawZombie(z) });
   for (const c of chests) if (Math.abs(c.x - player.x) < VW() / 2 + 80 && Math.abs(c.y - player.y) < VH() / 2 + 80) sprites.push({ y: c.y, f: () => drawChest(c) });
   for (const w of wasps) sprites.push({ y: w.y + 30, f: () => drawWasp(w) });
+  for (const e of beasts) if (Math.abs(e.x - player.x) < VW() / 2 + 80 && Math.abs(e.y - player.y) < VH() / 2 + 80) sprites.push({ y: e.kind === 'gator' && e.st === 'lurk' ? e.y - 40 : e.y, f: () => drawBeast(e) });
   for (const e of eagles) {
     const sh = 0.35 - e.alt * 0.2, sw = 22 + e.alt * 10;
     ctx.fillStyle = `rgba(0,0,0,${sh})`; ctx.beginPath(); ctx.ellipse(e.x, e.y, sw, sw * 0.35, 0, 0, 7); ctx.fill();
@@ -3354,6 +3828,7 @@ function draw() {
   for (const s of sprites) s.f();
 
   for (const e of eagles) drawEagle(e);
+  drawStormFx();
   for (let i = booms.length - 1; i >= 0; i--) {
     const k = (now - booms[i].t0) / 0.5;
     if (k >= 1) { booms.splice(i, 1); continue; }
@@ -3391,6 +3866,7 @@ function draw() {
   drawBuildGhost();
   drawNight(camX, camY);
   drawHunterSight();
+  drawStormSky();
 
   // hurt vignette
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -3648,6 +4124,14 @@ function drawMap() {
     const [sx, sy] = mapToScreen(b.x0 * CELL, b.y0 * CELL, w, h);
     mctx.drawImage(b.cv, sx, sy, b.w * b.step * mapScale, b.h * b.step * mapScale);
   }
+  // the storm's region, tinted
+  if (state.storm) {
+    const col = { N: '210,230,255', E: '50,50,110', S: '110,135,115', W: '235,140,60' }[state.storm.k], st = 12;
+    for (let sy = 0; sy < h; sy += st) for (let sx = 0; sx < w; sx += st) {
+      const I = stormCell(Math.floor(mapCx + (sx + st / 2 - w / 2) / mapScale), Math.floor(mapCy + (sy + st / 2 - h / 2) / mapScale));
+      if (I > 0.02) { mctx.fillStyle = `rgba(${col},${0.45 * I})`; mctx.fillRect(sx, sy, st, st); }
+    }
+  }
   // dams: safe ring, a log icon and a label
   for (const dm of allDams()) {
     const [x, y] = mapToScreen(dm.x, dm.y, w, h), rr = Math.max(7, dm.r / CELL * mapScale);
@@ -3738,5 +4222,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { nurseries, nurserySpot, placeNursery, nurseryCost, damZone, isWater, setGearMenu, equipGear, equippedSum, vehCost, vehHp, truckBoost, buyVehUp, VUP, campOver, campDebt: () => campDebt, foundCamp, razeCamp, zombies, spawnHorde, spawnZombie, chests, openChest, GEAR, gearLv, jabDmg, buyGear, setMap, mapCell, vehicles, assignVehicle, harvDmg, blasted, blasts, blastSpot, placeBlast, byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, activeTrucks, cap, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
+window.__beaver = { foesNear, hitFoe, beasts, startStorm, endStorm, stormAt, stormCell, spawnBeast, fires, strikes, topples, windV, nurseries, nurserySpot, placeNursery, nurseryCost, damZone, isWater, setGearMenu, equipGear, equippedSum, vehCost, vehHp, truckBoost, buyVehUp, VUP, campOver, campDebt: () => campDebt, foundCamp, razeCamp, zombies, spawnHorde, spawnZombie, chests, openChest, GEAR, gearLv, jabDmg, buyGear, setMap, mapCell, vehicles, assignVehicle, harvDmg, blasted, blasts, blastSpot, placeBlast, byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, activeTrucks, cap, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
 })();

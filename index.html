@@ -11,6 +11,9 @@
   canvas { display: block; touch-action: none; }
   #hud { position: fixed; top: 12px; left: 12px; color: #fff8e6; text-shadow: 0 2px 0 #3b2412, 0 0 6px #0008; pointer-events: none; }
   #top { display: flex; align-items: center; gap: 8px; }
+  #storm { margin-top: 6px; display: inline-block; max-width: 260px; padding: 4px 9px; border-radius: 10px; background: #3b2412cc; color: #ffe08a; font: 900 12px Trebuchet MS, sans-serif; line-height: 1.25; }
+  #storm.in { background: #8a2a1ccc; color: #fff3dc; }
+  #storm.hidden { display: none; }
   #ring { width: 46px; height: 46px; flex: none; filter: drop-shadow(0 2px 0 #3b2412); }
   #ring .bg { fill: #0005; stroke: #0006; stroke-width: 6; }
   #ring .arc { fill: none; stroke-width: 6; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; transition: stroke .6s; }
@@ -135,6 +138,7 @@
   </div>
   <div class="bar" id="hp" title="Health"><span>❤️</span><div class="track"><div class="fill" id="hpFill"></div></div></div>
   <div class="bar" id="carry" title="Carrying"><span>🎒</span><div class="track"><div class="fill" id="carryFill"></div></div></div>
+  <div id="storm" class="hidden"></div>
 </div>
 <div id="panel">
   <button id="toggle" title="Close">✕</button>
@@ -176,11 +180,12 @@
     <li>💕 find females (faint pink arrows), lead up to 3 home at once for kits</li>
     <li>🛠️ upgrades and family jobs: the button under a dam<span class="desk"> or U</span> (inside a dam ring)</li>
     <li>🔨 Build: dig canals, new dams, 🧨 blow up cliffs</li>
+    <li>🌩️ every 7th day a storm hits the biome you're in for a day and a night: ❄️ blizzard (wolverines), ⛈️ thunder (bears), 🌫️ flood &amp; fog (gators), 🌬️ wind (raccoons). Walk out of the biome to escape it</li>
     <li>🧟 zombie hordes rise at night: slow but tough. ❓ treasure chests far out hold warrior gear, guarded by zombies. Equip one armor and one weapon in the ⚔️ menu</li>
     <li>🗺️ the dam button above ? opens the map<span class="desk"> (or M)</span>: drag to pan, pinch<span class="desk"> or scroll</span> to zoom</li>
     <li class="desk">Keys: Q/E/R/T worker/warrior/trucker/harvester · G gear · M map · B build · C canal · V dam · N nursery · X demolition · 1–9 buy</li>
   </ul>
 </div>
-<script src="game.js?v=1797113769"></script>
+<script src="game.js?v=1797114684"></script>
 </body>
 </html>
