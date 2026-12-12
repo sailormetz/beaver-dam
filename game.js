@@ -59,8 +59,10 @@ const riverXf = (cy) => Math.sin(cy * 0.08) * 4 + Math.sin(cy * 0.023) * 9;
 const DAM_X = 0.5 * CELL, DAM_Y = 0.5 * CELL;
 // Every dam (home or built) works the same way; these take a dam level (default: the home dam's).
 const damWidth = (lv = state.lv.dam) => (3 + Math.min(lv, 12) * 0.35) * CELL;
-const damZone = (lv = state.lv.dam) => damWidth(lv) / 2 + 45;
-const pondR = (lv = state.lv.dam) => lv * 0.9;
+// A dam's circle: its pond and its safe zone are the same ring, 10% of the starting size bigger per level.
+const DAM_R0 = 150;
+const ICON_R = 20; // dam buttons (SLEEP / WORK / UPGRADES)
+const damZone = (lv = state.lv.dam) => DAM_R0 * (1 + 0.1 * lv);
 // Player-built water: canal cells dug off the river, and new dams placed on those canals.
 const canals = new Set();          // 'cx,cy'
 const outposts = [];               // built dams: { cx, cy, x, y, lv, pd: [dx, dy] pond direction }
@@ -73,25 +75,24 @@ const CANAL_COST = 100, DAM_MIN_GAP = 12 * CELL, BLAST_COST = 800;
 const outpostCost = () => Math.round(2000 * Math.pow(1.8, outposts.length));
 const totalLv = () => state.lv.dam + outposts.reduce((n, o) => n + o.lv, 0);
 let buildDirty = false;
+// Nurseries: beaver lodges built in a dam's pond. Each one raises a kit every NURSERY_T (4 day/night
+// cycles) while there's fish for it; a dam holds 2 per level.
+const nurseries = [];              // { x, y, t } t = seconds toward the next kit
+const NURSERY_BASE = 5000, NURSERY_G = 1.35, NURSERY_PER_LV = 2, NURSERY_GAP = 64;
+const nurseryCost = () => Math.round(NURSERY_BASE * Math.pow(NURSERY_G, nurseries.length));
 // Water is a beaver highway: beavers swim much faster than they waddle. Wolves hate it.
 const SWIM = 1.6, WOLF_WADE = 0.7;
 const inWaterAt = (x, y) => isWater(Math.floor(x / CELL), Math.floor(y / CELL));
 const swim = (x, y) => inWaterAt(x, y) ? SWIM : 1;
-// a dam's pond: half an ellipse on its upstream side (pd), growing with its level
-function inPond(cx, cy, dcx, dcy, lv, pd) {
-  const pr = pondR(lv);
-  if (pr <= 0) return false;
-  const rx = cx - dcx, ry = cy - dcy;
-  const along = rx * pd[0] + ry * pd[1], perp = rx * pd[1] - ry * pd[0];
-  if (along < 0) return false;
-  const a = perp / (pr * 1.4 + 1.5), b = (along - pr) / (pr + 0.5);
-  return a * a + b * b <= 1;
+// a dam's pond fills its whole circle (cells whose centre is inside it)
+function inPond(cx, cy, dcx, dcy, lv) {
+  return Math.hypot(cx - dcx, cy - dcy) * CELL <= damZone(lv) - 8;
 }
 function isWater(cx, cy) {
   if (canals.has(cx + ',' + cy)) return true;
   if (Math.abs(cx - Math.round(riverXf(cy))) <= 1) return true;
-  if (inPond(cx, cy, 0, 0, state.lv.dam, [0, -1])) return true;
-  for (const o of outposts) if (inPond(cx, cy, o.cx, o.cy, o.lv, o.pd)) return true;
+  if (inPond(cx, cy, 0, 0, state.lv.dam)) return true;
+  for (const o of outposts) if (inPond(cx, cy, o.cx, o.cy, o.lv)) return true;
   return false;
 }
 // where a built dam's pond goes: along the canal, on the side away from the river (else north, like home)
@@ -490,6 +491,7 @@ const MAX_HP = 100, WASP_DMG = 5, WASP_LIFE = 10, NEST_CHANCE = 0.025;
 
 // ---------- day / night + wolves ----------
 const DAY_LEN = 60, NIGHT_LEN = 60, CYCLE = DAY_LEN + NIGHT_LEN;
+const NURSERY_T = 4 * CYCLE; // a nursery's kit takes 4 full day/night cycles
 const WOLF_DMG = 15, WOLF_BITE_CD = 1.3, WOLF_SPEED = 150, WOLF_LUNGE = 235, PACK = 3, BUDDY_HP = 45;
 const WOUNDED = 0.5; // a kit at or below half HP limps home to heal; at 0 it dies for good
 const WOLF_HP = 120, WARRIOR_HP = 80, JAB_CD = 1.0, GESTATION = 120; // one full day + night
@@ -630,6 +632,7 @@ function load() {
         for (const k of bd.c || []) canals.add(k);
         for (const k of bd.x || []) blasted.add(k);
         for (const [cx, cy, lv, px, py] of bd.d || []) outposts.push({ cx, cy, x: (cx + 0.5) * CELL, y: (cy + 0.5) * CELL, lv: lv || 1, pd: px === undefined ? pondDir(cx, cy) : [px, py] });
+        for (const [x, y, t] of bd.n || []) nurseries.push({ x, y, t: t || 0 });
       }
     } catch (e) {}
     try {
@@ -668,8 +671,8 @@ function save() {
     lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates, kv: 1, g: state.gear, eq: [state.equip.armor, state.equip.weapon], vh: [state.vown.trucker, state.vown.harvester, state.vlv.trucker, state.vlv.harvester],
     fem: state.females.map(f => [['wild', 'follow', 'nest'].indexOf(f.st), Math.round(f.x), Math.round(f.y), Math.round(f.t || 0)]), px: Math.round(state.px), py: Math.round(state.py),
   })));
-  if (buildDirty) {
-    try { localStorage.setItem('db_build', JSON.stringify({ c: [...canals], x: [...blasted], d: outposts.map(o => [o.cx, o.cy, o.lv, o.pd[0], o.pd[1]]) })); buildDirty = false; } catch (e) {}
+  if (buildDirty || nurseries.length) { // nurseries tick, so their progress is written every save
+    try { localStorage.setItem('db_build', JSON.stringify({ c: [...canals], x: [...blasted], d: outposts.map(o => [o.cx, o.cy, o.lv, o.pd[0], o.pd[1]]), n: nurseries.map(n => [Math.round(n.x), Math.round(n.y), Math.round(n.t)]) })); buildDirty = false; } catch (e) {}
   }
   if (campsDirty) {
     try { localStorage.setItem('db_camps', JSON.stringify({ o: [...campOver].map(([k, c]) => c ? [k, c.cx, c.cy] : [k]), d: campDebt.map(Math.round) })); campsDirty = false; } catch (e) {}
@@ -795,6 +798,7 @@ window.addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 'c') setDigging(!digging);
   if (e.key.toLowerCase() === 'v') placeOutpost();
   if (e.key.toLowerCase() === 'x') placeBlast();
+  if (e.key.toLowerCase() === 'n') placeNursery();
   if (e.key.toLowerCase() === 'q') assign('worker', 1);
   if (e.key.toLowerCase() === 'e') assign('warrior', 1);
   if (e.key.toLowerCase() === 'r') assign('trucker', 1);
@@ -1163,6 +1167,77 @@ function placeOutpost() {
   shake = Math.max(shake, 6);
   refreshUI(); save();
 }
+// ---------- nursery ----------
+const nurseriesAt = d => nurseries.filter(n => Math.hypot(n.x - d.x, n.y - d.y) < d.r);
+// a lodge goes where you're standing, inside a dam's circle, off the dam itself and its buttons
+function nurserySpot() {
+  const x = player.x, y = player.y, d = damAt(x, y), spot = { x, y, ok: false, d };
+  if (!d) { spot.why = "Stand inside a dam's circle"; return spot; }
+  const cap = NURSERY_PER_LV * d.lv, have = nurseriesAt(d).length;
+  // the dam's logs, in the dam's own frame (u along the logs, v toward the pond side)
+  const rx = x - d.x, ry = y - d.y, v = rx * d.pd[0] + ry * d.pd[1], u = rx * d.pd[1] - ry * d.pd[0];
+  const rows = Math.min(14, 1 + Math.floor(Math.sqrt(d.lv) * 2));
+  const onDam = Math.abs(u) < damWidth(d.lv) / 2 + 26 && v > -40 && v < rows * 7 + 34;
+  if (have >= cap) spot.why = cap ? `This Lv${d.lv} dam holds ${cap}: grow it for more` : 'Grow this dam to Lv1 first';
+  else if (Math.hypot(rx, ry) > d.r - 40) spot.why = 'Move further into the pond';
+  else if (onDam) spot.why = 'Move off the dam itself';
+  else if (buddyIcons().some(ic => Math.hypot(ic.x - x, ic.y - y) < ICON_R + 30)) spot.why = 'Too close to the dam buttons';
+  else if (nurseries.some(n => Math.hypot(n.x - x, n.y - y) < NURSERY_GAP)) spot.why = 'Too close to another nursery';
+  else if (state.wood < nurseryCost()) spot.why = `Need ${fmt(nurseryCost())} 🪵 in stash (${have}/${cap} here)`;
+  else { spot.ok = true; spot.why = `A kit every 4 days, here (${have}/${cap} at this dam)`; }
+  return spot;
+}
+function placeNursery() {
+  const sp = nurserySpot();
+  if (!sp.ok) { floatText(player.x, player.y - 44, sp.why, '#ff8a6b', 14); return; }
+  state.wood -= nurseryCost();
+  nurseries.push({ x: sp.x, y: sp.y, t: 0 }); buildDirty = true;
+  for (let i = 0; i < 24; i++) chip(sp.x + (Math.random() - .5) * 50, sp.y - Math.random() * 20, i % 2 ? '#7a4b25' : '#a07850');
+  floatText(sp.x, sp.y - 54, '🛖 NURSERY BUILT! A kit every 4 days', '#ffe08a', 20);
+  shake = Math.max(shake, 5);
+  refreshUI(); save();
+}
+function updateNurseries(dt) {
+  let room = famRoom();
+  for (const n of nurseries) {
+    n.full = room <= 0;
+    if (n.full) { n.t = Math.min(n.t, NURSERY_T); continue; }
+    n.t += dt;
+    if (n.t < NURSERY_T) continue;
+    n.t = 0; room--;
+    newKit('idle', n.x, n.y + 24); state.fam.idle++;
+    floatText(n.x, n.y - 56, '🍼 A KIT FROM THE NURSERY!', '#ffe08a', 20);
+    for (let i = 0; i < 14; i++) chip(n.x + (Math.random() - .5) * 30, n.y - 14, i % 2 ? '#ff9ecf' : '#ffe08a');
+    refreshUI(); save();
+  }
+}
+const fmtT = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+function drawNursery(n, ghost) {
+  const { x, y } = n;
+  ctx.save();
+  if (ghost) ctx.globalAlpha = 0.5;
+  ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(x, y + 6, 34, 11, 0, 0, 7); ctx.fill();
+  // a mound of sticks and mud
+  ctx.fillStyle = '#6b4423'; ctx.beginPath(); ctx.ellipse(x, y, 31, 24, 0, Math.PI, 0); ctx.lineTo(x + 31, y + 4); ctx.lineTo(x - 31, y + 4); ctx.fill();
+  ctx.fillStyle = '#8b5a2b'; ctx.beginPath(); ctx.ellipse(x, y - 2, 25, 19, 0, Math.PI, 0); ctx.fill();
+  ctx.strokeStyle = '#4a2c14'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+  for (let i = 0; i < 9; i++) {
+    const a = Math.PI + (i + 0.5) / 9 * Math.PI, a2 = a + (i % 2 ? 0.5 : -0.5);
+    ctx.beginPath(); ctx.moveTo(x + Math.cos(a) * 12, y + Math.sin(a) * 9); ctx.lineTo(x + Math.cos(a2) * 30, y - 2 + Math.sin(a2) * 23); ctx.stroke();
+  }
+  ctx.fillStyle = '#2a180b'; ctx.beginPath(); ctx.ellipse(x, y + 2, 8, 7, 0, Math.PI, 0); ctx.fill();
+  ctx.restore();
+  if (ghost) return;
+  if (Math.hypot(player.x - x, player.y - y) > 520) return;
+  // progress ring and time to the next kit
+  const f = Math.min(1, n.t / NURSERY_T);
+  ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.arc(x, y - 44, 11, 0, 7); ctx.stroke();
+  ctx.strokeStyle = n.full ? '#7fd3ff' : '#ffd23f'; ctx.beginPath(); ctx.arc(x, y - 44, 11, -Math.PI / 2, -Math.PI / 2 + f * Math.PI * 2); ctx.stroke();
+  ctx.font = '12px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('🍼', x, y - 43); ctx.textBaseline = 'alphabetic';
+  const lbl = n.full ? '🐟 no fish: grow a dam' : fmtT(NURSERY_T - n.t);
+  ctx.font = '900 11px Trebuchet MS, sans-serif'; ctx.lineWidth = 3; ctx.strokeStyle = '#3b2412';
+  ctx.strokeText(lbl, x, y - 62); ctx.fillStyle = n.full ? '#7fd3ff' : '#fff3dc'; ctx.fillText(lbl, x, y - 62);
+}
 // ---------- demolition ----------
 // A crew of 2 beavers with dynamite blows up one cliff block. It has to touch water (a canal you
 // branched up to it, the river or a pond): they swim the dynamite in, plant it, swim off, BOOM.
@@ -1243,7 +1318,7 @@ function boom(b) {
   refreshUI(); save();
 }
 const booms = []; // explosion flashes
-const $bCanal = document.getElementById('bCanal'), $bDam = document.getElementById('bDam'), $bBlast = document.getElementById('bBlast');
+const $bCanal = document.getElementById('bCanal'), $bDam = document.getElementById('bDam'), $bBlast = document.getElementById('bBlast'), $bNursery = document.getElementById('bNursery');
 function setBuild(open) {
   buildEl.classList.toggle('open', open);
   if (!open) digging = false; // closing the menu stops digging, so it never runs hidden
@@ -1257,6 +1332,7 @@ document.getElementById('buildBtn').onclick = toggleBuild;
 $bCanal.onclick = () => setDigging(!digging);
 $bDam.onclick = placeOutpost;
 $bBlast.onclick = placeBlast;
+$bNursery.onclick = placeNursery;
 setBuild(getCookie('db_build_open') === '1');
 function refreshBuild() {
   if (!buildEl.classList.contains('open')) return;
@@ -1269,6 +1345,9 @@ function refreshBuild() {
   $bDam.querySelector('.cost').textContent = '🪵' + fmt(outpostCost());
   const x = blastSpot();
   $bBlast.classList.toggle('no', !x.ok); $bBlast.querySelector('.ds').textContent = x.why;
+  const n = nurserySpot();
+  $bNursery.classList.toggle('no', !n.ok); $bNursery.querySelector('.ds').textContent = n.why;
+  $bNursery.querySelector('.cost').textContent = '🪵' + fmt(nurseryCost());
 }
 // placement preview while the build menu is open
 function drawBuildGhost() {
@@ -1286,6 +1365,12 @@ function drawBuildGhost() {
     ctx.lineWidth = 3; ctx.setLineDash([7, 6]);
     ctx.beginPath(); ctx.roundRect(x.cx * CELL + 2, x.cy * CELL + 2, CELL - 4, CELL - 4, 8); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
     if (x.ok) { ctx.font = '22px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('🧨', x.x, x.y); ctx.textBaseline = 'alphabetic'; }
+  }
+  const ns = nurserySpot();
+  if (ns.d) { // where a lodge would go
+    ctx.strokeStyle = ns.ok ? 'rgba(127,255,160,0.8)' : 'rgba(255,138,107,0.7)'; ctx.lineWidth = 2; ctx.setLineDash([4, 6]);
+    ctx.beginPath(); ctx.arc(ns.x, ns.y, NURSERY_GAP / 2, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    if (ns.ok) drawNursery(ns, true);
   }
   const d = outpostSpot();
   if (canals.has(d.cx + ',' + d.cy)) {
@@ -2410,6 +2495,7 @@ function update(dt) {
   updateEagles(dt);
   updateHunters(dt);
   updateMate(dt);
+  updateNurseries(dt);
   updateDigging();
   updateBlasts(dt);
   updateLeavers(dt);
@@ -3154,17 +3240,13 @@ function draw() {
       }
     }
   }
-  // a pond behind every dam
+  // every dam sits in its round pond, which is also its safe zone
   const nearDams = allDams().filter(d => Math.abs(d.x - player.x) < VW() + 900 && Math.abs(d.y - player.y) < VH() + 900);
   for (const d of nearDams) {
-    const pr = pondR(d.lv);
-    if (pr <= 0) continue;
-    const rot = Math.atan2(d.pd[1], d.pd[0]) + Math.PI / 2;
-    const px = d.x + d.pd[0] * pr * CELL, py = d.y + d.pd[1] * pr * CELL;
-    ctx.fillStyle = '#c9b27a';
-    ctx.beginPath(); ctx.ellipse(px, py, (pr * 1.4 + 1.5) * CELL + 7, (pr + 0.5) * CELL + 7, rot, Math.PI, 0); ctx.fill();
-    ctx.fillStyle = '#3683b8';
-    ctx.beginPath(); ctx.ellipse(px, py, (pr * 1.4 + 1.5) * CELL, (pr + 0.5) * CELL, rot, 0, 7); ctx.fill();
+    ctx.fillStyle = '#c9b27a'; ctx.beginPath(); ctx.arc(d.x, d.y, d.r + 7, 0, 7); ctx.fill();
+  }
+  for (const d of nearDams) {
+    ctx.fillStyle = '#3683b8'; ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, 7); ctx.fill();
   }
   // shimmer
   ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 2;
@@ -3174,6 +3256,7 @@ function draw() {
     ctx.beginPath(); ctx.moveTo(x - 8, y); ctx.lineTo(x + 8, y); ctx.stroke();
   }
   for (const d of nearDams) drawDam(d);
+  for (const n of nurseries) if (Math.abs(n.x - player.x) < VW() && Math.abs(n.y - player.y) < VH()) drawNursery(n);
 
   // stumps
   for (let cy = c0y; cy <= c1y; cy++) for (let cx = c0x; cx <= c1x; cx++) {
@@ -3357,7 +3440,6 @@ function edgeArrow(wx, wy, col, name, urgent, size, alpha = 1) {
 }
 
 // ---------- buddy command buttons at the dam ----------
-const ICON_R = 20;
 // buttons under every dam: SLEEP / WORK for the family (once you have workers or warriors),
 // and UPGRADES below them, which opens the Family & Upgrades panel
 function buddyIcons() {
@@ -3656,5 +3738,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { setGearMenu, equipGear, equippedSum, vehCost, vehHp, truckBoost, buyVehUp, VUP, campOver, campDebt: () => campDebt, foundCamp, razeCamp, zombies, spawnHorde, spawnZombie, chests, openChest, GEAR, gearLv, jabDmg, buyGear, setMap, mapCell, vehicles, assignVehicle, harvDmg, blasted, blasts, blastSpot, placeBlast, byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, activeTrucks, cap, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
+window.__beaver = { nurseries, nurserySpot, placeNursery, nurseryCost, damZone, isWater, setGearMenu, equipGear, equippedSum, vehCost, vehHp, truckBoost, buyVehUp, VUP, campOver, campDebt: () => campDebt, foundCamp, razeCamp, zombies, spawnHorde, spawnZombie, chests, openChest, GEAR, gearLv, jabDmg, buyGear, setMap, mapCell, vehicles, assignVehicle, harvDmg, blasted, blasts, blastSpot, placeBlast, byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, activeTrucks, cap, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
 })();
