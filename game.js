@@ -39,7 +39,15 @@ const DAM_X = 0.5 * CELL, DAM_Y = 0.5 * CELL;
 const damWidth = () => (3 + Math.min(state.lv.dam, 12) * 0.35) * CELL;
 const damZone = () => damWidth() / 2 + 45;
 function pondR() { return state.lv.dam * 0.9; }
+// Player-built water: canal cells dug off the river, and outpost dams placed on those canals.
+const canals = new Set();          // 'cx,cy'
+const outposts = [];               // { cx, cy, x, y }
+const OUT_ZONE = (3.35 * CELL) / 2 + 45; // an outpost is a level-1 dam: same ring as the main dam at Lv1
+const CANAL_COST = 25, DAM_MIN_GAP = 12 * CELL;
+const outpostCost = () => Math.round(2000 * Math.pow(1.8, outposts.length));
+let buildDirty = false;
 function isWater(cx, cy) {
+  if (canals.has(cx + ',' + cy)) return true;
   if (Math.abs(cx - Math.round(riverXf(cy))) <= 1) return true;
   const pr = pondR();
   if (pr > 0) {
@@ -240,7 +248,25 @@ function darkness() {
   if (c < CYCLE - 6) return 1;
   return (CYCLE - c) / 6;
 }
-const inSafeZone = (x, y) => Math.hypot(x - DAM_X, y - DAM_Y) < damZone();
+// every dam (the main one plus outposts) is a safe zone and a wood drop-off
+function allDams() {
+  const out = [{ x: DAM_X, y: DAM_Y, r: damZone(), lv: state.lv.dam, main: true }];
+  for (const o of outposts) out.push({ x: o.x, y: o.y, r: OUT_ZONE, lv: 1, main: false });
+  return out;
+}
+function damAt(x, y) { for (const d of allDams()) if (Math.hypot(x - d.x, y - d.y) < d.r) return d; return null; }
+const inSafeZone = (x, y) => !!damAt(x, y);
+function nearestDam(x, y) {
+  let best = null, bd = Infinity;
+  for (const d of allDams()) { const dd = Math.hypot(x - d.x, y - d.y); if (dd < bd) { bd = dd; best = d; } }
+  return best;
+}
+function pushOutOfZones(e, pad) {
+  for (const d of allDams()) {
+    const zd = Math.hypot(e.x - d.x, e.y - d.y), keep = d.r + pad;
+    if (zd < keep) { e.x = d.x + (e.x - d.x) / (zd || 1) * keep; e.y = d.y + (e.y - d.y) / (zd || 1) * keep; }
+  }
+}
 const wasps = [];
 const nestPopped = new Set();
 let hurtT = -9, invulnUntil = 0;
@@ -289,7 +315,7 @@ function decodeFelled(str) {
 function load() {
   if (/[?&]reset\b/.test(location.search)) {
     delCookie('db_save'); delCookie('db_felled'); delCookie('db_panel');
-    localStorage.removeItem('dambeaver'); localStorage.removeItem('db_forest');
+    localStorage.removeItem('dambeaver'); localStorage.removeItem('db_forest'); localStorage.removeItem('db_build');
     history.replaceState(null, '', location.pathname);
     return;
   }
@@ -306,6 +332,13 @@ function load() {
       if (s) felled = s.felled || [];
     }
     try { const fm = localStorage.getItem('db_forest'); if (fm) felled = felled.concat(decodeFelled(fm)); } catch (e) {}
+    try {
+      const bd = JSON.parse(localStorage.getItem('db_build') || 'null');
+      if (bd) {
+        for (const k of bd.c || []) canals.add(k);
+        for (const [cx, cy] of bd.d || []) outposts.push({ cx, cy, x: (cx + 0.5) * CELL, y: (cy + 0.5) * CELL });
+      }
+    } catch (e) {}
     if (!s) return;
     Object.assign(state.lv, s.lv || {});
     if (s.fam) Object.assign(state.fam, s.fam);
@@ -327,6 +360,9 @@ function save() {
     lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates,
     mate: state.mate && { st: state.mate.st === 'follow' ? 'follow' : state.mate.st, x: Math.round(state.mate.x), y: Math.round(state.mate.y), t: Math.round(state.mate.t || 0) }, px: Math.round(state.px), py: Math.round(state.py),
   })));
+  if (buildDirty) {
+    try { localStorage.setItem('db_build', JSON.stringify({ c: [...canals], d: outposts.map(o => [o.cx, o.cy]) })); buildDirty = false; } catch (e) {}
+  }
   if (state.felled.size !== savedFelled) {
     try { localStorage.setItem('db_forest', encodeFelled()); savedFelled = state.felled.size; delCookie('db_felled'); } catch (e) {}
   }
@@ -378,6 +414,9 @@ window.addEventListener('keydown', e => {
   const n = parseInt(e.key, 10);
   if (n >= 1 && n <= UPS.length) buy(UPS[n - 1]);
   if (e.key.toLowerCase() === 'u') togglePanel();
+  if (e.key.toLowerCase() === 'b') toggleBuild();
+  if (e.key.toLowerCase() === 'c') digCanal();
+  if (e.key.toLowerCase() === 'v') placeOutpost();
   if (e.key.toLowerCase() === 'q') assign('worker', 1);
   if (e.key.toLowerCase() === 'e') assign('warrior', 1);
   if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(e.key.toLowerCase())) e.preventDefault();
@@ -387,6 +426,8 @@ window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
 // Desktop: click & hold to walk toward the cursor.
 const IS_TOUCH = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 document.body.classList.toggle('touch', IS_TOUCH);
+const NARROW = matchMedia('(max-width: 700px)');
+const buildEl = document.getElementById('build');
 const JOY_R = 60;
 let pointer = null; // { id, x, y, ox, oy }
 let mouseAt = null;
@@ -424,6 +465,11 @@ famEl.innerHTML = `<div class="famHead"><span>🦫 Family</span><b id="famCount"
   <div class="famNote" id="famNote"></div>`;
 famEl.querySelectorAll('button').forEach(b => { b.onclick = () => assign(b.dataset.j, +b.dataset.d); });
 upsEl.appendChild(famEl);
+const upNote = document.createElement('div');
+upNote.className = 'upNote';
+upNote.textContent = '🔒 Upgrades unlock inside a safe zone (any dam ring)';
+upsEl.appendChild(upNote);
+let lockNag = -9;
 const btns = UPS.map((u, i) => {
   const b = document.createElement('button');
   b.className = 'up';
@@ -436,6 +482,7 @@ function setPanel(hidden) {
   const p = document.getElementById('panel');
   p.classList.toggle('hidden', hidden);
   document.getElementById('toggle').textContent = hidden ? '▸' : '▾';
+  if (!hidden && NARROW.matches && buildEl.classList.contains('open')) setBuild(false);
   setCookie('db_panel', hidden ? '1' : '0');
 }
 const togglePanel = () => setPanel(!document.getElementById('panel').classList.contains('hidden'));
@@ -445,6 +492,10 @@ setPanel(getCookie('db_panel') ? getCookie('db_panel') === '1' : IS_TOUCH);
 function buy(u) {
   const l = state.lv[u.id];
   if (l >= u.max) return;
+  if (!inSafeZone(player.x, player.y)) {
+    if (now - lockNag > 1.5) { lockNag = now; floatText(player.x, player.y - 44, '🔒 Upgrades only in a safe zone', '#ffd678', 15); }
+    return;
+  }
   const c = cost(u, l);
   if (state.wood < c) return;
   state.wood -= c;
@@ -462,13 +513,16 @@ const $wood = $('wood'), $trees = $('treeN'), $ring = $('ring'), $ringArc = $('r
 const $hpFill = $('hpFill'), $carryFill = $('carryFill'), $carry = $('carry');
 const RING_C = 2 * Math.PI * 19;
 function refreshUI() {
+  const safeNow = inSafeZone(player.x, player.y);
   UPS.forEach((u, i) => {
     const b = btns[i], l = state.lv[u.id], maxed = l >= u.max, c = cost(u, l);
     b.querySelector('.lv').textContent = l ? `Lv${l}` : '';
     b.querySelector('.ds').textContent = maxed ? 'MAXED' : u.ds(l);
     b.querySelector('.cost').textContent = maxed ? '—' : '🪵' + fmt(c);
-    b.disabled = maxed || state.wood < c;
+    b.disabled = maxed || state.wood < c || !safeNow;
   });
+  upNote.style.display = safeNow ? 'none' : '';
+  refreshBuild();
   $wood.textContent = '🪵 ' + fmt(Math.floor(state.wood));
   const capN = popCap(state.lv.dam), fs = famSize();
   $('famHud').textContent = `🦫 ${fs}/${capN}`;
@@ -511,6 +565,94 @@ function fmt(n) {
 }
 setInterval(refreshUI, 150);
 setTimeout(() => { document.getElementById('help').style.opacity = 0; }, 12000);
+
+// ---------- building: canals and outpost dams ----------
+// Dig a canal on the cell you're standing on (or the one ahead, if you're already in the water).
+// It has to touch water that's already there, so canals always branch off the river.
+function canalSpot() {
+  let cx = Math.floor(player.x / CELL), cy = Math.floor(player.y / CELL);
+  if (isWater(cx, cy)) { cx = Math.floor((player.x + Math.cos(player.a) * CELL * 0.8) / CELL); cy = Math.floor((player.y + Math.sin(player.a) * CELL * 0.8) / CELL); }
+  const spot = { cx, cy, ok: false, why: '' };
+  if (isWater(cx, cy)) spot.why = 'Walk to the bank';
+  else if (isCliff(cx, cy)) spot.why = "Can't dig rock";
+  else if (![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => isWater(cx + dx, cy + dy))) spot.why = 'Stand next to water';
+  else if (state.wood < CANAL_COST) spot.why = `Need ${CANAL_COST} 🪵 in stash`;
+  else { spot.ok = true; spot.why = 'Digs where you stand'; }
+  return spot;
+}
+// Drop an outpost dam on the nearest canal cell you dug.
+function outpostSpot() {
+  const pcx = Math.floor(player.x / CELL), pcy = Math.floor(player.y / CELL);
+  let best = null, bd = CELL * 1.4;
+  for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+    const cx = pcx + dx, cy = pcy + dy;
+    if (!canals.has(cx + ',' + cy)) continue;
+    const x = (cx + 0.5) * CELL, y = (cy + 0.5) * CELL, d = Math.hypot(x - player.x, y - player.y);
+    if (d < bd) { bd = d; best = { cx, cy, x, y }; }
+  }
+  const spot = best || { cx: pcx, cy: pcy, x: (pcx + 0.5) * CELL, y: (pcy + 0.5) * CELL };
+  spot.ok = false;
+  if (!best) spot.why = 'Stand by a canal you dug';
+  else if (allDams().some(d => Math.hypot(d.x - spot.x, d.y - spot.y) < DAM_MIN_GAP)) spot.why = 'Too close to another dam';
+  else if (state.wood < outpostCost()) spot.why = `Need ${fmt(outpostCost())} 🪵 in stash`;
+  else { spot.ok = true; spot.why = 'New drop-off & safe zone'; }
+  return spot;
+}
+function digCanal() {
+  const sp = canalSpot();
+  if (!sp.ok) { floatText(player.x, player.y - 44, sp.why, '#ff8a6b', 14); return; }
+  state.wood -= CANAL_COST;
+  canals.add(sp.cx + ',' + sp.cy); buildDirty = true;
+  const x = (sp.cx + 0.5) * CELL, y = (sp.cy + 0.5) * CELL;
+  for (let i = 0; i < 14; i++) chip(x + (Math.random() - .5) * 40, y - Math.random() * 10, i % 2 ? '#7fc3ef' : '#8b6a3a');
+  floatText(x, y - 30, '🌊 splash!', '#7fd3ff', 14);
+  refreshUI(); save();
+}
+function placeOutpost() {
+  const sp = outpostSpot();
+  if (!sp.ok) { floatText(player.x, player.y - 44, sp.why, '#ff8a6b', 14); return; }
+  state.wood -= outpostCost();
+  outposts.push({ cx: sp.cx, cy: sp.cy, x: sp.x, y: sp.y }); buildDirty = true;
+  for (let i = 0; i < 30; i++) chip(sp.x + (Math.random() - .5) * 70, sp.y - Math.random() * 20, i % 2 ? '#8b5a2b' : '#e1b77e');
+  floatText(sp.x, sp.y - 50, '🦫 OUTPOST DAM BUILT!', '#7fffa0', 22);
+  shake = Math.max(shake, 6);
+  refreshUI(); save();
+}
+const $bCanal = document.getElementById('bCanal'), $bDam = document.getElementById('bDam');
+function setBuild(open) {
+  buildEl.classList.toggle('open', open);
+  setCookie('db_build_open', open ? '1' : '0');
+  // small screens: the build menu and the upgrades panel share the bottom, so only one is open at a time
+  if (open && NARROW.matches && !document.getElementById('panel').classList.contains('hidden')) setPanel(true);
+  refreshBuild();
+}
+function toggleBuild() { setBuild(!buildEl.classList.contains('open')); }
+document.getElementById('buildBtn').onclick = toggleBuild;
+$bCanal.onclick = digCanal;
+$bDam.onclick = placeOutpost;
+setBuild(getCookie('db_build_open') === '1');
+function refreshBuild() {
+  if (!buildEl.classList.contains('open')) return;
+  const c = canalSpot(), d = outpostSpot();
+  $bCanal.classList.toggle('no', !c.ok); $bCanal.querySelector('.ds').textContent = c.why;
+  $bDam.classList.toggle('no', !d.ok); $bDam.querySelector('.ds').textContent = d.why;
+  $bDam.querySelector('.cost').textContent = '🪵' + fmt(outpostCost());
+}
+// placement preview while the build menu is open
+function drawBuildGhost() {
+  if (!buildEl.classList.contains('open')) return;
+  const c = canalSpot();
+  if (c.ok || c.why.startsWith('Need')) {
+    ctx.strokeStyle = c.ok ? 'rgba(127,211,255,0.9)' : 'rgba(255,138,107,0.9)'; ctx.fillStyle = c.ok ? 'rgba(127,211,255,0.22)' : 'rgba(255,138,107,0.15)';
+    ctx.lineWidth = 3; ctx.setLineDash([6, 6]);
+    ctx.beginPath(); ctx.roundRect(c.cx * CELL + 3, c.cy * CELL + 3, CELL - 6, CELL - 6, 10); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+  }
+  const d = outpostSpot();
+  if (canals.has(d.cx + ',' + d.cy)) {
+    ctx.strokeStyle = d.ok ? 'rgba(127,255,160,0.7)' : 'rgba(255,138,107,0.6)'; ctx.lineWidth = 2; ctx.setLineDash([3, 8]);
+    ctx.beginPath(); ctx.arc(d.x, d.y, OUT_ZONE, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+  }
+}
 
 // ---------- gameplay ----------
 function nearbyTrees(x, y, rad) {
@@ -561,12 +703,14 @@ function hurtPlayer(amt) {
 function faint() {
   floatText(player.x, player.y - 60, 'FAINTED!', '#ff5a4a', 30);
   wasps.length = 0;
-  player.x = (START_CX + 0.5) * CELL; player.y = 0.5 * CELL;
+  const home = nearestDam(player.x, player.y);
+  if (home.main) { player.x = (START_CX + 0.5) * CELL; player.y = 0.5 * CELL; }
+  else { player.x = home.x + 40; player.y = home.y + 50; }
   player.hp = MAX_HP;
   invulnUntil = now + 2.5;
   for (const b of buddies) { b.x = player.x + (Math.random() - .5) * 80; b.y = player.y + (Math.random() - .5) * 80; b.target = null; }
   for (const w of wolves) w.target = null;
-  floatText(player.x, player.y - 50, 'woke up at the dam', '#fff3a0', 16);
+  floatText(player.x, player.y - 50, home.main ? 'woke up at the dam' : 'woke up at your outpost', '#fff3a0', 16);
 }
 
 function updateCycle(dt) {
@@ -772,8 +916,7 @@ function updateWolves(dt) {
     w.vy += (dy / d * sp - w.vy) * Math.min(1, dt * 6);
     moveCollide(w, w.x + w.vx * dt, w.y + w.vy * dt, 12);
     // wolves won't set foot in the dam's safe zone
-    const zd = Math.hypot(w.x - DAM_X, w.y - DAM_Y), keep = zone + 14;
-    if (zd < keep && !w.leaving) { w.x = DAM_X + (w.x - DAM_X) / (zd || 1) * keep; w.y = DAM_Y + (w.y - DAM_Y) / (zd || 1) * keep; }
+    if (!w.leaving) pushOutOfZones(w, 14);
     if (Math.hypot(w.vx, w.vy) > 10) { w.a = Math.atan2(w.vy, w.vx); w.walk += dt * Math.hypot(w.vx, w.vy) * 0.07; }
     // wolves that fall far behind catch up from off-screen
     if (!w.leaving && Math.hypot(w.x - player.x, w.y - player.y) > 1400) {
@@ -855,17 +998,18 @@ function update(dt) {
   state.px = player.x; state.py = player.y;
 
   // drop wood at the dam
-  if (state.carry > 0 && Math.hypot(player.x - DAM_X, player.y - DAM_Y) < damZone()) {
-    const paid = state.carry * damMult(state.lv.dam);
+  const dropAt = state.carry > 0 && damAt(player.x, player.y);
+  if (dropAt) {
+    const paid = state.carry * damMult(dropAt.lv);
     state.wood += paid; state.total += paid;
-    floatText(DAM_X, DAM_Y - 40, '+' + fmt(Math.max(1, paid)) + ' 🪵 STASHED', '#7fffa0', 22);
-    if (state.lv.dam > 0) floatText(DAM_X, DAM_Y - 16, `(dam bonus ×${damMult(state.lv.dam).toFixed(2)})`, '#bfefff', 13);
-    for (let i = 0; i < Math.min(40, 6 + state.carry / 3); i++) chip(DAM_X + (Math.random() - .5) * 60, DAM_Y - Math.random() * 20, i % 2 ? '#8b5a2b' : '#e1b77e');
+    floatText(dropAt.x, dropAt.y - 40, '+' + fmt(Math.max(1, paid)) + ' 🪵 STASHED', '#7fffa0', 22);
+    if (dropAt.lv > 0) floatText(dropAt.x, dropAt.y - 16, `(dam bonus ×${damMult(dropAt.lv).toFixed(2)})`, '#bfefff', 13);
+    for (let i = 0; i < Math.min(40, 6 + state.carry / 3); i++) chip(dropAt.x + (Math.random() - .5) * 60, dropAt.y - Math.random() * 20, i % 2 ? '#8b5a2b' : '#e1b77e');
     state.carry = 0; depositT = now; shake = Math.max(shake, 4);
   }
 
   // healing: fast at the dam, slow trickle elsewhere once you've been left alone a bit
-  const atDam = Math.hypot(player.x - DAM_X, player.y - DAM_Y) < damZone();
+  const atDam = inSafeZone(player.x, player.y);
   if (player.hp < MAX_HP) {
     const rate = atDam ? 40 : now - hurtT > 4 ? 2 : 0;
     player.hp = Math.min(MAX_HP, player.hp + rate * dt);
@@ -886,8 +1030,7 @@ function update(dt) {
     w.vy += (dy / d * sp - w.vy) * Math.min(1, dt * 3);
     w.x += w.vx * dt + Math.sin(w.ph * 2.3) * 0.8; w.y += w.vy * dt + Math.cos(w.ph * 1.9) * 0.8;
     // wasps can't get into the dam's safe zone either: they buzz around its edge
-    const zd = Math.hypot(w.x - DAM_X, w.y - DAM_Y), keep = damZone() + 10;
-    if (zd < keep) { w.x = DAM_X + (w.x - DAM_X) / (zd || 1) * keep; w.y = DAM_Y + (w.y - DAM_Y) / (zd || 1) * keep; }
+    pushOutOfZones(w, 10);
     w.cd -= dt;
     if (!leaving && w.cd <= 0 && Math.hypot(w.x - player.x, w.y - (player.y - 6)) < 22) {
       w.cd = 1.1; hurtPlayer(WASP_DMG);
@@ -1353,6 +1496,22 @@ function draw() {
       ctx.lineTo((riverXf(cy + 1) + 0.5) * CELL, (cy + 1.5) * CELL);
       ctx.stroke();
     }
+    // dug canals: a round blob per cell, joined to every neighbouring water cell
+    if (canals.size) for (let cy = c0y - 1; cy <= c1y + 1; cy++) for (let cx = c0x - 1; cx <= c1x + 1; cx++) {
+      if (!canals.has(cx + ',' + cy)) continue;
+      const bi = biome(cx, cy);
+      let col = pass ? [61, 143, 196] : [201, 178, 122];
+      col = mix(col, pass ? [150, 200, 228] : [232, 238, 244], bi.N);
+      col = mix(col, pass ? [70, 112, 104] : [112, 104, 72], bi.S);
+      ctx.strokeStyle = ctx.fillStyle = `rgb(${col.join(',')})`;
+      const w = pass ? CELL * 0.95 : CELL * 0.95 + 14, x0 = (cx + 0.5) * CELL, y0 = (cy + 0.5) * CELL;
+      ctx.lineWidth = w;
+      ctx.beginPath(); ctx.arc(x0, y0, w / 2, 0, 7); ctx.fill();
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (!isWater(cx + dx, cy + dy)) continue;
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0 + dx * CELL, y0 + dy * CELL); ctx.stroke();
+      }
+    }
   }
   // pond behind the dam
   const pr = pondR();
@@ -1370,6 +1529,7 @@ function draw() {
     ctx.beginPath(); ctx.moveTo(x - 8, y); ctx.lineTo(x + 8, y); ctx.stroke();
   }
   drawDam();
+  for (const o of outposts) if (Math.abs(o.x - player.x) < VW() + 300 && Math.abs(o.y - player.y) < VH() + 300) drawOutpost(o);
 
   // stumps
   for (let cy = c0y; cy <= c1y; cy++) for (let cx = c0x; cx <= c1x; cx++) {
@@ -1453,6 +1613,7 @@ function draw() {
   ctx.globalAlpha = 1;
 
   drawBuddyIcons();
+  drawBuildGhost();
   drawNight(camX, camY);
 
   // hurt vignette
@@ -1467,7 +1628,9 @@ function draw() {
   // edge arrows: to the dam, and to the wild female
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const leadingHer = state.mate && state.mate.st === 'follow';
-  edgeArrow(DAM_X, DAM_Y, isFull() || leadingHer ? '#ff8a6b' : '#7fd3ff', 'DAM', isFull() || leadingHer, 1);
+  // leading her home points at the main dam (that's where she nests); otherwise the nearest drop-off
+  const tgt = leadingHer ? { x: DAM_X, y: DAM_Y } : nearestDam(player.x, player.y);
+  edgeArrow(tgt.x, tgt.y, isFull() || leadingHer ? '#ff8a6b' : '#7fd3ff', 'DAM', isFull() || leadingHer, 1);
   if (state.mate && state.mate.st === 'wild') edgeArrow(state.mate.x, state.mate.y, '#ff6fb0', '♀', false, 0.8);
 }
 function edgeArrow(wx, wy, col, name, urgent, size) {
@@ -1550,7 +1713,7 @@ function drawNight(camX, camY) {
   light(player.x, player.y, 210);
   for (const b of buddies) light(b.x, b.y, b.job === 'warrior' ? 110 : 80);
   if (state.mate && state.mate.st !== 'wild') light(state.mate.x, state.mate.y, 80);
-  light(DAM_X, DAM_Y, damZone() + 60);
+  for (const d of allDams()) light(d.x, d.y, d.r + 60);
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.drawImage(darkCv, 0, 0);
@@ -1578,28 +1741,49 @@ function drawDam() {
       ctx.restore();
     }
   }
-  if (state.carry <= 0) {
-    ctx.strokeStyle = `rgba(255,214,120,${0.35 + 0.3 * darkness()})`; ctx.lineWidth = 3; ctx.setLineDash([4, 10]);
-    ctx.beginPath(); ctx.arc(DAM_X, DAM_Y, damZone(), 0, 7); ctx.stroke(); ctx.setLineDash([]);
-    ctx.font = '900 13px Trebuchet MS, sans-serif'; ctx.textAlign = 'center';
-    ctx.lineWidth = 4; ctx.strokeStyle = '#1b1b3b';
-    ctx.strokeText('SAFE ZONE', DAM_X, DAM_Y - damZone() - 8); ctx.fillStyle = '#ffd678'; ctx.fillText('SAFE ZONE', DAM_X, DAM_Y - damZone() - 8);
-  }
-  if (state.carry > 0) {
-    const pz = 1 + Math.sin(now * 4) * 0.04;
-    ctx.strokeStyle = 'rgba(127,255,160,0.7)'; ctx.lineWidth = 3; ctx.setLineDash([10, 8]);
-    ctx.beginPath(); ctx.arc(DAM_X, DAM_Y, damZone() * pz, 0, 7); ctx.stroke(); ctx.setLineDash([]);
-    ctx.font = '900 13px Trebuchet MS, sans-serif'; ctx.textAlign = 'center';
-    ctx.lineWidth = 4; ctx.strokeStyle = '#1b3b20';
-    const lbl = 'DROP WOOD · SAFE ZONE';
-    ctx.strokeText(lbl, DAM_X, DAM_Y - damZone() - 8); ctx.fillStyle = '#7fffa0'; ctx.fillText(lbl, DAM_X, DAM_Y - damZone() - 8);
-  }
+  drawZoneRing(DAM_X, DAM_Y, damZone());
   if (L > 0) {
     ctx.font = '900 14px Trebuchet MS, sans-serif'; ctx.textAlign = 'center';
     ctx.lineWidth = 4; ctx.strokeStyle = '#3b2412';
     const s = `THE DAM · LV ${L}`;
     ctx.strokeText(s, cx, baseY + 26); ctx.fillStyle = '#ffd98a'; ctx.fillText(s, cx, baseY + 26);
   }
+}
+
+function drawZoneRing(x, y, r) {
+  ctx.font = '900 13px Trebuchet MS, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3;
+  if (state.carry <= 0) {
+    ctx.strokeStyle = `rgba(255,214,120,${0.35 + 0.3 * darkness()})`; ctx.setLineDash([4, 10]);
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    ctx.lineWidth = 4; ctx.strokeStyle = '#1b1b3b';
+    ctx.strokeText('SAFE ZONE', x, y - r - 8); ctx.fillStyle = '#ffd678'; ctx.fillText('SAFE ZONE', x, y - r - 8);
+  } else {
+    const pz = 1 + Math.sin(now * 4) * 0.04;
+    ctx.strokeStyle = 'rgba(127,255,160,0.7)'; ctx.setLineDash([10, 8]);
+    ctx.beginPath(); ctx.arc(x, y, r * pz, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    ctx.lineWidth = 4; ctx.strokeStyle = '#1b3b20';
+    const lbl = 'DROP WOOD · SAFE ZONE';
+    ctx.strokeText(lbl, x, y - r - 8); ctx.fillStyle = '#7fffa0'; ctx.fillText(lbl, x, y - r - 8);
+  }
+}
+// an outpost: a small level-1 dam of logs across the canal
+function drawOutpost(o) {
+  // lay the logs across the canal: perpendicular to the way the water flows through this cell
+  const horiz = isWater(o.cx - 1, o.cy) || isWater(o.cx + 1, o.cy);
+  const vert = isWater(o.cx, o.cy - 1) || isWater(o.cx, o.cy + 1);
+  const across = vert && !horiz ? 0 : horiz && !vert ? Math.PI / 2 : 0;
+  ctx.save(); ctx.translate(o.x, o.y); ctx.rotate(across);
+  for (let r = 0; r < 3; r++) for (let i = 0; i < 3; i++) {
+    const lx = (i - 1) * 30 + (r % 2 ? 6 : -6), ly = 8 - r * 7;
+    ctx.save(); ctx.translate(lx, ly); ctx.rotate((hash(o.cx * 7 + i, o.cy + r, 21) - 0.5) * 0.5);
+    ctx.fillStyle = r % 2 ? '#7a4b25' : '#8b5a2b'; ctx.fillRect(-18, -4, 36, 8);
+    ctx.fillStyle = '#e1b77e'; ctx.beginPath(); ctx.ellipse(18, 0, 2.5, 4, 0, 0, 7); ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+  drawZoneRing(o.x, o.y, OUT_ZONE);
+  ctx.font = '900 13px Trebuchet MS, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 4; ctx.strokeStyle = '#3b2412';
+  ctx.strokeText('OUTPOST DAM', o.x, o.y + 38); ctx.fillStyle = '#ffd98a'; ctx.fillText('OUTPOST DAM', o.x, o.y + 38);
 }
 
 function drawJoystick() {
@@ -1624,5 +1808,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone };
+window.__beaver = { canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone };
 })();
