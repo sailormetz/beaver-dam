@@ -237,7 +237,7 @@ function updateHarvester(t, harvs, sp, fromP, dt) {
 // ---------- the Earth Mover ----------
 // You ride inside: your stick turns it, and it rolls at MOVER_SPEED whatever your Zoomies or load.
 // Cliffs stop it, but its grinder chews any cliff block in front (CLIFF_HP each, about 3s), and every
-// tree it reaches is flattened into the hopper. Anything caught under it gets crushed.
+// tree it reaches is flattened into the hopper. It does no damage to foes.
 const moverSmoke = []; // { x, y, r, t, life } big puffs from the stacks (no gravity, unlike chips)
 function moverBlocked(x, y) {
   const cx0 = Math.floor((x - MOVER_R) / CELL), cx1 = Math.floor((x + MOVER_R) / CELL);
@@ -305,8 +305,6 @@ function updateMover(t, mx, my, dt) {
     let n = 0;
     for (const tr of nearbyTrees(fx, fy, MOVER_R * 1.25)) { fell(tr, Math.cos(t.a + Math.PI / 2) * (tr.x - t.x) + Math.sin(t.a + Math.PI / 2) * (tr.y - t.y) >= 0 ? 1 : -1, false, undefined, true); n++; }
     if (n) { t.chomp = 1; t.gain = (t.gain || 0) + state.carry - before; t.spill = (t.spill || 0) + (isFull() ? n : 0); }
-    // squash anything underneath
-    for (const f of foesNear(t.x, t.y, MOVER_R + 14)) hitFoe(f, MOVER_CRUSH * 0.1, t);
   }
   // one tally of the wood every so often, not a number per tree
   t.gainT = (t.gainT || 0) + dt;
@@ -696,10 +694,10 @@ const VEH = {
 const isVehJob = j => j === 'trucker' || j === 'harvester' || j === 'gunner' || j === 'mover';
 // The Earth Mover: a factory on wheels crewed by 100 kits. You ride inside and steer; it rolls at its own fixed
 // speed (Zoomies and a heavy load don't change it), flattens every tree it touches into its hopper and grinds
-// through cliffs, which have HP only it can wear down (about 3s a block). It crushes foes under its wheels.
+// through cliffs, which have HP only it can wear down (about 3s a block). It doesn't hurt foes.
 const MOVER_SPEED = 200, MOVER_TURN = 2.6, MOVER_R = 104, MOVER_SC = 1.25; // px/s, rad/s, body radius against cliffs, drawing scale
 const CLIFF_HP = 100, MOVER_CLIFF_DPS = 34;                 // a block lasts CLIFF_HP / MOVER_CLIFF_DPS ≈ 2.9s
-const MOVER_CRUSH = 400, MOVER_HOPPER = 10;                 // crush dmg/s; hopper = 10 × your pouch (at least 50K)
+const MOVER_HOPPER = 10;                                     // hopper = 10 × your pouch (at least 50K)
 const cliffDmg = new Map();                                 // 'cx,cy' → damage taken (not saved: a half-eaten block heals on reload)
 const riding = () => vehicles.find(o => o.kind === 'mover');
 // The War Wagon: 6 warriors crew one fighting vehicle that transforms as it levels (Lv1 Humvee → Lv10 Starbreaker).
@@ -1372,7 +1370,7 @@ function refreshVeh(safeNow) {
     const l = state.vlv[v.kind], maxed = l >= vehMaxLv(v.kind), c = vehCost(v.kind), szMax = sz >= vehSizeMax(v.kind), ww = v.kind === 'gunner', mv = v.kind === 'mover';
     el.classList.toggle('out', !!t); el.classList.toggle('none', !max);
     el.querySelector('.vNm').innerHTML = `${V.nm[0].toUpperCase() + V.nm.slice(1)} ${!max ? '<i>not built</i>' : ww ? `<i>Lv${max} unlocked</i>` : mv ? '' : `<i>Lv${l} · size ${max}</i>`}`;
-    el.querySelector('.vDs').textContent = !max ? (mv ? `A factory on wheels. You ride inside and steer; it rolls at its own speed, flattens every tree into a hopper 10× your pouch and grinds through cliffs (about 3s a block). Crushes foes. ${fmt(VEH.mover.hp)} HP. Crew of 100.` : ww ? `Drives beside you and blasts every foe in range. Each level is a new machine (Humvee → Starbreaker) and needs one more crew of 6.` : v.kind === 'trucker' ? `Follows you and multiplies your pouch. Grows a size every 10 levels; each size needs twice the crew (${V.kits}, ${V.kits * 2}, ${V.kits * 4}…).` : `Drives ahead of you and mows down trees. Grows a size every 10 levels; each size needs twice the crew (${V.kits}, ${V.kits * 2}, ${V.kits * 4}…).`)
+    el.querySelector('.vDs').textContent = !max ? (mv ? `A factory on wheels. You ride inside and steer; it rolls at its own speed, flattens every tree into a hopper 10× your pouch and grinds through cliffs (about 3s a block). Doesn't fight. ${fmt(VEH.mover.hp)} HP. Crew of 100.` : ww ? `Drives beside you and blasts every foe in range. Each level is a new machine (Humvee → Starbreaker) and needs one more crew of 6.` : v.kind === 'trucker' ? `Follows you and multiplies your pouch. Grows a size every 10 levels; each size needs twice the crew (${V.kits}, ${V.kits * 2}, ${V.kits * 4}…).` : `Drives ahead of you and mows down trees. Grows a size every 10 levels; each size needs twice the crew (${V.kits}, ${V.kits * 2}, ${V.kits * 4}…).`)
       : t ? `${t.kits.length} kits aboard · ${v.what(st)}` : `Parked · + sends it out (${crewAdd(v.kind, 0)} free kits)`;
     el.querySelector('.vSt').textContent = !max ? '' : t ? (t.down ? '🔧 repairing' : '✅ out') : '🅿️ parked';
     const stepEl = el.querySelector('.vStep');
