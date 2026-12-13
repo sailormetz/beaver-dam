@@ -425,7 +425,7 @@ function updateWarWagon(t, dt) {
   }
   if (Math.abs(d) > 0.25 || t.gunCd > 0) return;
   t.gunCd = W.cd; t.recoil = 1;
-  const dmg = W.dps * W.cd, reach = (34 + 3 * tier) * sc;
+  const dmg = W.dps * W.cd * wwMult(tier), reach = (34 + 3 * tier) * sc;
   const mx = t.x + Math.cos(t.ta) * reach, my = t.y - 14 * sc + Math.sin(t.ta) * reach, fx = foe.x, fy = footY(foe);
   const flash = (c) => { for (let i = 0; i < 3; i++) parts.push({ x: mx, y: my, vx: Math.cos(t.ta) * 80 + (Math.random() - .5) * 40, vy: Math.sin(t.ta) * 80 - 20, life: 0.2, t: 0, c, s: 3 }); };
   if (W.k === 'mg' || W.k === 'chain') {
@@ -785,30 +785,34 @@ const WW_MAX = WW.length - 1;
 // unlocked = the biggest size / highest level you've bought; step = how many crews are aboard right now (0 = parked).
 // You crew any step from 1 up to what's unlocked, one full crew of free kits at a time, so a size-3 truck can run as size 1.
 const vehOut = kind => vehicles.find(o => o.kind === kind);
-const unlocked = kind => kind === 'gunner' ? (state.vsize.gunner ? Math.min(WW_MAX, 1 + state.vlv.gunner) : 0) : state.vsize[kind];
+const unlocked = kind => kind === 'gunner' ? (state.vsize.gunner ? wwTier(state.vlv.gunner) : 0) : state.vsize[kind];
 const vstep = kind => { const t = vehOut(kind); return t ? t.step : 0; };
-const wwTier = l => l === undefined ? (vstep('gunner') || unlocked('gunner') || 1) : Math.min(WW_MAX, 1 + l); // no arg: the machine running now
+// War wagon levels: Lv1–100 (vlv.gunner, 0 = never built). Each machine is a level (WW tier 1–10) and takes 10 upgrades:
+// Lv1–10 Humvee, Lv11–20 Bradley … Lv91–100 Starbreaker. Every upgrade inside a machine is +2.5% damage and HP.
+const wwTier = L => L === undefined ? (vstep('gunner') || unlocked('gunner') || 1) : Math.max(1, Math.min(WW_MAX, Math.ceil(L / VEH_PER_SIZE))); // no arg: the machine running now
+const wwStep = (L = state.vlv.gunner) => L > 0 ? (L - 1) % VEH_PER_SIZE : 0;              // upgrades bought inside the top machine, 0–9
+// a machine below your top one runs fully upgraded; the top one at the upgrades you've bought
+const wwMult = (tier = wwTier(), L = state.vlv.gunner) => 1 + 0.025 * (tier < wwTier(L) ? VEH_PER_SIZE - 1 : wwStep(L));
 const wwRange = (tier = wwTier()) => 320 + 15 * tier;
-const vehMaxLv = kind => kind === 'gunner' ? WW_MAX - 1 : kind === 'mover' ? 0 : kind === 'grinder' ? GRIND_MAX : VEH_MAX; // truck/harvester Lv1–50, grinder Lv1–100 // the war wagon's Lv0–9 shows as Lv1–10; the Earth Mover has no upgrades
+const vehMaxLv = kind => kind === 'gunner' ? WW_MAX * VEH_PER_SIZE : kind === 'mover' ? 0 : kind === 'grinder' ? GRIND_MAX : VEH_MAX; // truck/harvester Lv1–50, grinder and war wagon Lv1–100; the Earth Mover has no upgrades
 const vehSizeMax = kind => kind === 'gunner' || kind === 'mover' ? 1 : kind === 'grinder' ? GRIND_SIZE_MAX : VEH_SIZE_MAX;    // one war wagon, one Earth Mover, no sizes
 // You own at most one truck and one harvester, each with ONE upgrade track: Lv1 (built at a dam) … Lv50.
 // Every level powers up its job a little; every 10 levels it grows a size (Lv1–10 size 1, Lv11–20 size 2 … Lv41–50
 // size 5), and each size needs twice the crew of the one before (truck 4, 8, 16, 32, 64 kits; harvester 8 … 128).
 // A size works like one more vehicle of the old kind. Parking keeps it, crewing it again is free, a wreck kills its
 // crew and knocks it back 10 levels (from size 1: gone).
-const VEH_BUILD = { trucker: 1500, harvester: 4000, gunner: 6000, mover: 1000000, grinder: 3000 }, VEH_UP = { trucker: 800, harvester: 2000, gunner: 3000, mover: 0, grinder: 1000 }, VEH_UP_G = { trucker: 1.08, harvester: 1.08, gunner: 1.7, mover: 1, grinder: 1.05 }, VEH_MAX = 50, VEH_SIZE_MAX = 5, VEH_PER_SIZE = 10, GRIND_MAX = 100, GRIND_SIZE_MAX = 10;
+const VEH_BUILD = { trucker: 1500, harvester: 4000, gunner: 6000, mover: 1000000, grinder: 3000 }, VEH_UP = { trucker: 800, harvester: 2000, gunner: 200, mover: 0, grinder: 1000 }, VEH_UP_G = { trucker: 1.08, harvester: 1.08, gunner: 1.05, mover: 1, grinder: 1.05 }, VEH_MAX = 50, VEH_SIZE_MAX = 5, VEH_PER_SIZE = 10, GRIND_MAX = 100, GRIND_SIZE_MAX = 10;
 const isSized = kind => kind === 'trucker' || kind === 'harvester' || kind === 'grinder'; // one level track, a size every 10 levels
 const sizeOfLv = (L, kind) => L > 0 ? Math.min(vehSizeMax(kind), Math.ceil(L / VEH_PER_SIZE)) : 0;  // Lv1–10 → 1, Lv11–20 → 2 …
 const vsize = kind => state.vsize[kind];
 const vehCost = kind => Math.round(VEH_BUILD[kind] * Math.pow(1.5, state.vsize[kind]));   // build price (the war wagon / Earth Mover)
-// truck/harvester: the price of going from Lv l to l+1 (Lv1 → 2 costs VEH_UP); war wagon Lv0-based as before
-const vehUpCost = (kind, l) => Math.round(VEH_UP[kind] * Math.pow(VEH_UP_G[kind], isSized(kind) ? l - 1 : l));
+const vehUpCost = (kind, l) => Math.round(VEH_UP[kind] * Math.pow(VEH_UP_G[kind], l - 1)); // going from Lv l to l+1
 // kits it takes: truck/harvester double every size, the war wagon 6 more warriors every level (Lv1 6 … Lv10 60)
 const crewOf = (kind, st = vstep(kind) || 1) => kind === 'trucker' || kind === 'harvester' ? VEH[kind].kits * Math.pow(2, st - 1) : VEH[kind].kits * st; // grinder: 4 more a size
 const crewAdd = (kind, cur) => crewOf(kind, cur + 1) - (cur ? crewOf(kind, cur) : 0); // kits the next step takes
 const stepFor = (kind, n) => { let st = 0; while (st < vehSizeMax(kind) * (kind === 'gunner' ? WW_MAX : 1) && crewOf(kind, st + 1) <= n) st++; return st; };
 const vl = kind => Math.max(0, (state.vlv[kind] || 0) - 1); // levels past Lv1 (what the slow per-level bonuses use)
-const vehHp = (kind, st = vstep(kind) || 1) => kind === 'gunner' ? WW[st].hp : Math.round(VEH[kind].hp * (1 + 0.02 * vl(kind)) * st);
+const vehHp = (kind, st = vstep(kind) || 1) => kind === 'gunner' ? Math.round(WW[st].hp * wwMult(st)) : Math.round(VEH[kind].hp * (1 + 0.02 * vl(kind)) * st);
 const truckBoost = (l = vl('trucker')) => 2 + 0.05 * l;                        // +200% carry per size, +5% a level
 const harvPow = (l = vl('harvester')) => 1 + 0.04 * l;                         // chop damage ×
 const harvTrees = (l = vl('harvester')) => HARV_TREES + Math.floor(l / 10);    // trees per chop, per size
@@ -1027,7 +1031,9 @@ function load() {
         state.vlv[k] = s.vv >= 2 ? Math.min(VEH_MAX, ol) : sz ? Math.min(sz * VEH_PER_SIZE, (sz - 1) * VEH_PER_SIZE + 1 + ol) : 0;
         state.vsize[k] = sizeOfLv(state.vlv[k], k);
       }
-      state.vlv.grinder = Math.min(GRIND_MAX, s.vh[7] | 0); state.vsize.grinder = sizeOfLv(state.vlv.grinder, 'grinder'); state.vsize.gunner = Math.min(1, s.vh[4] | 0); state.vlv.gunner = Math.min(WW_MAX - 1, s.vh[5] | 0); state.vsize.mover = Math.min(1, s.vh[6] | 0); }
+      state.vlv.grinder = Math.min(GRIND_MAX, s.vh[7] | 0); state.vsize.grinder = sizeOfLv(state.vlv.grinder, 'grinder'); state.vsize.gunner = Math.min(1, s.vh[4] | 0);
+      // vv 3: the war wagon is Lv1–100. Before, vh[5] was its machine Lv0–9: start at that machine, no upgrades yet
+      { const g = s.vh[5] | 0; state.vlv.gunner = s.vv >= 3 ? Math.min(WW_MAX * VEH_PER_SIZE, g) : (state.vsize.gunner || g) ? Math.min(WW_MAX - 1, g) * VEH_PER_SIZE + 1 : 0; } state.vsize.mover = Math.min(1, s.vh[6] | 0); }
     if (Array.isArray(s.g)) s.g.forEach((l, i) => { if (i < state.gear.length) state.gear[i] = Math.max(0, Math.min(GEAR_MAX, l | 0)); }); // warrior gear (saves before gear have none)
     state.day = s.dy | 0;
     state.kills = s.kk | 0; state.lost = s.kl | 0; // saves before the tallies start at 0
@@ -1051,7 +1057,7 @@ function save() {
   const r = n => Math.round(n * 100) / 100;
   setCookie('db_save', encodeURIComponent(JSON.stringify({
     wood: r(state.wood), carry: r(state.carry), total: r(state.total), felledCount: state.felledCount,
-    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates, kv: 1, vv: 2, dy: state.day, kk: state.kills, kl: state.lost, st: state.storm ? [state.storm.k, Math.round(state.storm.t)] : 0, g: state.gear, eq: [state.equip.armor, state.equip.weapon], vh: [state.vsize.trucker, state.vsize.harvester, state.vlv.trucker, state.vlv.harvester, state.vsize.gunner, state.vlv.gunner, state.vsize.mover, state.vlv.grinder],
+    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates, kv: 1, vv: 3, dy: state.day, kk: state.kills, kl: state.lost, st: state.storm ? [state.storm.k, Math.round(state.storm.t)] : 0, g: state.gear, eq: [state.equip.armor, state.equip.weapon], vh: [state.vsize.trucker, state.vsize.harvester, state.vlv.trucker, state.vlv.harvester, state.vsize.gunner, state.vlv.gunner, state.vsize.mover, state.vlv.grinder],
     fem: state.females.map(f => [['wild', 'follow', 'nest'].indexOf(f.st), Math.round(f.x), Math.round(f.y), Math.round(f.t || 0)]), px: Math.round(state.px), py: Math.round(state.py),
   })));
   if (buildDirty || nurseries.length) { // nurseries tick, so their progress is written every save
@@ -1206,7 +1212,7 @@ function buyVehSize(kind) {
   if (!inSafeZone(player.x, player.y)) return nag(`🔒 ${sz ? 'Grow' : 'Build'} your ${V.nm} at a dam`);
   if (state.wood < c) return nag(`${V.ic} That costs 🪵${fmt(c)}`);
   state.wood -= c; state.vsize[kind]++;
-  if (isSized(kind)) state.vlv[kind] = 1;
+  if (isSized(kind) || kind === 'gunner') state.vlv[kind] = Math.max(1, state.vlv[kind]); // a rebuilt war wagon keeps its levels
   if (!sz) {
     floatText(player.x, player.y - 70, `${V.ic} ${(kind === 'gunner' ? WW[1].nm : V.nm).toUpperCase()} BUILT! -🪵${fmt(c)}`, '#ffe08a', 18);
     if (state.fam.idle >= crewAdd(kind, 0)) vehStep(kind, 1); // crew it straight away if enough kits are free
@@ -1373,8 +1379,8 @@ document.getElementById('gearX').onclick = () => setGearMenu(false);
 const VUP = [
   { kind: 'trucker', ic: '🚚', up: 'Upgrade truck', what: n => `+${Math.round(truckBoost() * n * 100)}% carry`, ds: L => `+${Math.round(truckBoost(L - 1) * 100)}% carry · ${Math.round(TRUCK_HP * (1 + 0.02 * (L - 1)))} HP (per size)` },
   { kind: 'harvester', ic: '🚜', up: 'Upgrade harvester', what: n => `cuts ${harvTrees() * n} trees at once`, ds: L => `${Math.round(harvPow(L - 1) * 100)}% chop · ${harvTrees(L - 1)} trees · ${Math.round(HARV_HP * (1 + 0.02 * (L - 1)))} HP` },
-  { kind: 'gunner', ic: '🪖', up: l => l + 1 < WW_MAX ? `Unlock → ${WW[wwTier(l + 1)].nm}` : 'Starbreaker Dreadnought', what: n => `${WW[n].w} · ${WW[n].dps} dmg/s`,
-    ds: l => `Lv${wwTier(l)} ${WW[wwTier(l)].nm}: ${WW[wwTier(l)].dps} dmg/s · ${WW[wwTier(l)].hp} HP · crew ${6 * wwTier(l)}` },
+  { kind: 'gunner', ic: '🪖', up: L => `Upgrade ${WW[wwTier(L)].nm} <span class="lv">${wwStep(L)}/10 → ${wwStep(L) + 1}</span>`, what: n => `${WW[n].w} · ${Math.round(WW[n].dps * wwMult(n))} dmg/s`,
+    ds: L => { const T = wwTier(L), m = wwMult(T, L); return `${Math.round(WW[T].dps * m)} dmg/s · ${Math.round(WW[T].hp * m)} HP`; } },
   { kind: 'grinder', ic: '⛏️', up: 'Upgrade grinder', what: n => `${(grindHalfW(n) * 2 / CELL).toFixed(1)} cells wide · ${(CLIFF_HP / grindDps(n)).toFixed(1)}s a block`,
     ds: L => `${(grindHalfW(sizeOfLv(L, 'grinder'), L - 1) * 2 / CELL).toFixed(1)} cells wide · ${(CLIFF_HP / grindDps(sizeOfLv(L, 'grinder'), L - 1)).toFixed(1)}s a block · ${Math.round(GRIND_HP * (1 + 0.02 * (L - 1)))} HP` },
   { kind: 'mover', ic: '🏭', up: '', what: () => 'you\'re driving · eats trees and cliffs', ds: () => '' },
@@ -1394,7 +1400,7 @@ const vehCards = VUP.map(v => {
 });
 const vehNote = document.createElement('div');
 vehNote.className = 'famHint';
-vehNote.textContent = 'Truck and harvester: one upgrade track, Lv1–50; every 10 levels it grows a size, and each size needs twice the crew (truck 4 → 64 kits, harvester 8 → 128). Grinder: Lv1–100, a size every 10 levels, 4 more kits a size (4 → 40). War wagon: each level is a new machine and 6 more kits. − / + choose the size or machine that rides, from 1 up to what you have unlocked. Crews only come from free kits. A wreck kills the crew aboard and knocks the truck, harvester or grinder back 10 levels (the war wagon is lost, but keeps its levels for a rebuild; a wrecked Earth Mover is gone, all 100 kits with it).';
+vehNote.textContent = 'Truck and harvester: one upgrade track, Lv1–50; every 10 levels it grows a size, and each size needs twice the crew (truck 4 → 64 kits, harvester 8 → 128). Grinder: Lv1–100, a size every 10 levels, 4 more kits a size (4 → 40). War wagon: 10 levels, each a new machine needing 6 more kits, and 10 upgrades to reach the next (each +2.5% damage and HP). − / + choose the size or machine that rides, from 1 up to what you have unlocked. Crews only come from free kits. A wreck kills the crew aboard and knocks the truck, harvester or grinder back 10 levels (the war wagon is lost, but keeps its levels for a rebuild; a wrecked Earth Mover is gone, all 100 kits with it).';
 secVeh.appendChild(vehNote);
 function buyVehUp(v) {
   const l = state.vlv[v.kind];
@@ -1403,9 +1409,13 @@ function buyVehUp(v) {
   if (state.wood < c) return;
   state.wood -= c; state.vlv[v.kind]++;
   if (isSized(v.kind)) state.vsize[v.kind] = sizeOfLv(state.vlv[v.kind], v.kind);
-  if (v.kind !== 'gunner') for (const t of vehicles) if (t.kind === v.kind) t.hp = Math.min(vehHp(v.kind), t.hp + vehHp(v.kind) * 0.1);
-  // a war wagon level only unlocks the next machine: + crews it (6 more free kits) when you want it
-  if (v.kind === 'gunner') floatText(player.x, player.y - 50, `🪖 ${WW[unlocked('gunner')].nm.toUpperCase()} UNLOCKED! + crews it (6 free kits)`, '#ffe08a', 18);
+  for (const t of vehicles) if (t.kind === v.kind) t.hp = Math.min(vehHp(v.kind), t.hp + vehHp(v.kind) * 0.1);
+  // every 10th war wagon upgrade unlocks the next machine: + crews it (6 more free kits) when you want it
+  if (v.kind === 'gunner') {
+    const L = state.vlv.gunner, T = wwTier(L);
+    if (wwStep(L) === 0) floatText(player.x, player.y - 50, `🪖 LEVEL ${T}: ${WW[T].nm.toUpperCase()} UNLOCKED! + crews it (6 free kits)`, '#ffe08a', 18);
+    else floatText(player.x, player.y - 50, `🪖 ${WW[T].nm} upgrade ${wwStep(L)}/10 · +${Math.round(wwStep(L) * 2.5)}%`, '#ffe08a', 16);
+  }
   else if (state.vlv[v.kind] % VEH_PER_SIZE === 1) floatText(player.x, player.y - 50, `${v.ic} SIZE ${state.vsize[v.kind]} UNLOCKED! + crews it (${crewAdd(v.kind, state.vsize[v.kind] - 1)} more free kits)`, '#ffe08a', 18);
   else floatText(player.x, player.y - 50, `${v.ic} ${VEH[v.kind].nm} Lv${state.vlv[v.kind]}!`, '#ffe08a', 18);
   refreshUI(); save();
@@ -1442,8 +1452,8 @@ function refreshVeh(safeNow) {
     const el = vehCards[i], V = VEH[v.kind], sz = state.vsize[v.kind], max = unlocked(v.kind), t = vehOut(v.kind), st = t ? t.step : 0;
     const l = state.vlv[v.kind], maxed = l >= vehMaxLv(v.kind), c = vehCost(v.kind), szMax = sz >= vehSizeMax(v.kind), ww = v.kind === 'gunner', mv = v.kind === 'mover';
     el.classList.toggle('out', !!t); el.classList.toggle('none', !max);
-    el.querySelector('.vNm').innerHTML = `${V.nm[0].toUpperCase() + V.nm.slice(1)} ${!max ? '<i>not built</i>' : ww ? `<i>Lv${max} unlocked</i>` : mv ? '' : `<i>Lv${l} · size ${max}</i>`}`;
-    el.querySelector('.vDs').textContent = !max ? (mv ? `A factory on wheels. You ride inside and steer; it rolls at its own speed, flattens every tree into a hopper 10× your pouch and grinds through cliffs (about 3s a block). Doesn't fight. ${fmt(VEH.mover.hp)} HP. Crew of 100.` : ww ? `Drives beside you and blasts every foe in range. Each level is a new machine (Humvee → Starbreaker) and needs one more crew of 6.` : v.kind === 'grinder' ? `Runs in front of the harvester (or you) and grinds up any cliff its drum is pressed against: face a cliff to chew through it. Rubble stays open for good. Never touches trees or foes. Lv1–100: a size every 10 levels, wider and faster; each size needs 4 more kits.` : v.kind === 'trucker' ? `Follows you and multiplies your pouch. Grows a size every 10 levels; each size needs twice the crew (${V.kits}, ${V.kits * 2}, ${V.kits * 4}…).` : `Drives ahead of you and mows down trees. Grows a size every 10 levels; each size needs twice the crew (${V.kits}, ${V.kits * 2}, ${V.kits * 4}…).`)
+    el.querySelector('.vNm').innerHTML = `${V.nm[0].toUpperCase() + V.nm.slice(1)} ${!max ? '<i>not built</i>' : ww ? `<i>Lv${max} ${WW[max].nm} · ${wwStep(l)}/10</i>` : mv ? '' : `<i>Lv${l} · size ${max}</i>`}`;
+    el.querySelector('.vDs').textContent = !max ? (mv ? `A factory on wheels. You ride inside and steer; it rolls at its own speed, flattens every tree into a hopper 10× your pouch and grinds through cliffs (about 3s a block). Doesn't fight. ${fmt(VEH.mover.hp)} HP. Crew of 100.` : ww ? `Drives beside you and blasts every foe in range. 10 levels, each a new machine (Humvee → Starbreaker) needing 6 more kits; 10 upgrades per level to reach the next.` : v.kind === 'grinder' ? `Runs in front of the harvester (or you) and grinds up any cliff its drum is pressed against: face a cliff to chew through it. Rubble stays open for good. Never touches trees or foes. Lv1–100: a size every 10 levels, wider and faster; each size needs 4 more kits.` : v.kind === 'trucker' ? `Follows you and multiplies your pouch. Grows a size every 10 levels; each size needs twice the crew (${V.kits}, ${V.kits * 2}, ${V.kits * 4}…).` : `Drives ahead of you and mows down trees. Grows a size every 10 levels; each size needs twice the crew (${V.kits}, ${V.kits * 2}, ${V.kits * 4}…).`)
       : t ? `${t.kits.length} kits aboard · ${v.what(st)}` : `Parked · + sends it out (${crewAdd(v.kind, 0)} free kits)`;
     el.querySelector('.vSt').textContent = !max ? '' : t ? (t.down ? '🔧 repairing' : '✅ out') : '🅿️ parked';
     const stepEl = el.querySelector('.vStep');
@@ -1458,10 +1468,10 @@ function refreshVeh(safeNow) {
     sb.textContent = szMax ? 'Biggest size unlocked' : sz ? `⬆ Unlock size ${sz + 1} · 🪵${fmt(c)}` : `🔨 Build · 🪵${fmt(c)}`;
     sb.disabled = szMax || !safeNow || state.wood < c;
     const ub = el.querySelector('.vUp');
-    const grows = isSized(v.kind) && !maxed && l % VEH_PER_SIZE === 0; // the next level grows it a size
+    const grows = (isSized(v.kind) || ww) && !maxed && l % VEH_PER_SIZE === 0; // the next level grows it a size (war wagon: a new machine)
     ub.classList.toggle('grow', grows);
-    ub.querySelector('.nm').innerHTML = ww ? v.up(l) : grows ? `⬆ Lv${l + 1}: SIZE ${sizeOfLv(l + 1, v.kind)}!` : `${v.up} <span class="lv">Lv${l}${maxed ? '' : ' → ' + (l + 1)}</span>`;
-    ub.querySelector('.ds').textContent = maxed ? `${v.ds(l)} · MAXED` : grows ? `Bigger: ${v.what(sizeOfLv(l + 1, v.kind))} · crew ${crewOf(v.kind, sizeOfLv(l + 1, v.kind))} kits` : `${v.ds(l)} → ${v.ds(l + 1)}`;
+    ub.querySelector('.nm').innerHTML = ww && grows ? `⬆ Level ${wwTier(l + 1)}: ${WW[wwTier(l + 1)].nm.toUpperCase()}!` : ww ? v.up(l) : grows ? `⬆ Lv${l + 1}: SIZE ${sizeOfLv(l + 1, v.kind)}!` : `${v.up} <span class="lv">Lv${l}${maxed ? '' : ' → ' + (l + 1)}</span>`;
+    ub.querySelector('.ds').textContent = maxed ? `${v.ds(l)} · MAXED` : ww && grows ? `${WW[wwTier(l + 1)].w} · ${WW[wwTier(l + 1)].dps} dmg/s · ${WW[wwTier(l + 1)].hp} HP · crew ${6 * wwTier(l + 1)}` : grows ? `Bigger: ${v.what(sizeOfLv(l + 1, v.kind))} · crew ${crewOf(v.kind, sizeOfLv(l + 1, v.kind))} kits` : `${v.ds(l)} → ${v.ds(l + 1)}`;
     ub.querySelector('.cost').textContent = maxed ? '—' : '🪵' + fmt(vehUpCost(v.kind, l));
     ub.style.display = sz && !mv ? '' : 'none';
     ub.disabled = maxed || state.wood < vehUpCost(v.kind, l) || !safeNow;
