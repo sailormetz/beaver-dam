@@ -1754,10 +1754,10 @@ function boom(b) {
   refreshUI(); save();
 }
 const booms = []; // explosion flashes
-const $bCanal = document.getElementById('bCanal'), $bDam = document.getElementById('bDam'), $bBlast = document.getElementById('bBlast'), $bNursery = document.getElementById('bNursery');
+const $digTag = document.getElementById('digTag'), $bCanal = document.getElementById('bCanal'), $bDam = document.getElementById('bDam'), $bBlast = document.getElementById('bBlast'), $bNursery = document.getElementById('bNursery');
 function setBuild(open) {
   buildEl.classList.toggle('open', open);
-  if (!open) digging = false; // closing the menu stops digging, so it never runs hidden
+  // digging keeps running with the menu collapsed so you can see where you walk; the Build button shows it's on
   setCookie('db_build_open', open ? '1' : '0');
   // small screens: the build menu and the upgrades panel share the bottom, so only one is open at a time
   if (open && !document.getElementById('panel').classList.contains('hidden')) setPanel(true);
@@ -1771,6 +1771,8 @@ $bBlast.onclick = placeBlast;
 $bNursery.onclick = placeNursery;
 setBuild(getCookie('db_build_open') === '1');
 function refreshBuild() {
+  buildEl.classList.toggle('digging', digging);
+  $digTag.textContent = digging ? '🌊 Digging' : '';
   if (!buildEl.classList.contains('open')) return;
   const c = canalSpot(), d = outpostSpot();
   $bCanal.classList.toggle('on', digging);
@@ -1787,13 +1789,15 @@ function refreshBuild() {
 }
 // placement preview while the build menu is open
 function drawBuildGhost() {
-  if (!buildEl.classList.contains('open')) return;
+  const open = buildEl.classList.contains('open');
+  if (!open && !digging) return;
   const c = canalSpot();
   if (digging && (c.ok || c.why.startsWith('Need'))) {
     ctx.strokeStyle = c.ok ? 'rgba(127,211,255,0.9)' : 'rgba(255,138,107,0.9)'; ctx.fillStyle = c.ok ? 'rgba(127,211,255,0.22)' : 'rgba(255,138,107,0.15)';
     ctx.lineWidth = 3; ctx.setLineDash([6, 6]);
     ctx.beginPath(); ctx.roundRect(c.cx * CELL + 3, c.cy * CELL + 3, CELL - 6, CELL - 6, 10); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
   }
+  if (!open) return; // menu collapsed: only the canal cell you're digging is shown
   const x = blastSpot();
   if (isCliff(x.cx, x.cy)) { // the block the crew would blow
     const pulse = 0.6 + Math.sin(now * 6) * 0.25;
