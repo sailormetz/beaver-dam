@@ -76,8 +76,8 @@ const outpostCost = () => Math.round(2000 * Math.pow(1.8, outposts.length));
 const totalLv = () => state.lv.dam + outposts.reduce((n, o) => n + o.lv, 0);
 let buildDirty = false;
 let widenOld = null;
-// Nurseries: beaver lodges built in a dam's pond. Each one raises a kit every NURSERY_T (4 day/night
-// cycles) while there's fish for it; a dam holds 2 per level.
+// Nurseries: beaver lodges built in a dam's pond. Each one raises a kit every NURSERY_T (5 minutes)
+// while there's fish for it; a dam holds 2 per level.
 const nurseries = [];              // { x, y, t } t = seconds toward the next kit
 const NURSERY_BASE = 5000, NURSERY_G = 1.35, NURSERY_PER_LV = 2, NURSERY_GAP = 64;
 const nurseryCost = () => Math.round(NURSERY_BASE * Math.pow(NURSERY_G, nurseries.length));
@@ -793,7 +793,7 @@ const MAX_HP = 100, WASP_DMG = 5, WASP_LIFE = 10, NEST_CHANCE = 0.025;
 
 // ---------- day / night + wolves ----------
 const DAY_LEN = 60, NIGHT_LEN = 60, CYCLE = DAY_LEN + NIGHT_LEN;
-const NURSERY_T = 4 * CYCLE; // a nursery's kit takes 4 full day/night cycles
+const NURSERY_T = 300;       // a nursery's kit takes 5 minutes (2.5 day/night cycles)
 const WOLF_DMG = 15, WOLF_BITE_CD = 1.3, WOLF_SPEED = 150, WOLF_LUNGE = 235, PACK = 3, BUDDY_HP = 45;
 const WOUNDED = 0.5; // a kit at or below half HP limps home to heal; at 0 it dies for good
 const WOLF_HP = 120, WARRIOR_HP = 80, JAB_CD = 1.0, GESTATION = 120; // one full day + night
