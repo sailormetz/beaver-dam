@@ -166,7 +166,9 @@ function updateTrucks(dt) {
   let lead = player;
   playerIdle = player.moving ? 0 : playerIdle + dt;
   const harvs = vehicles.filter(t => t.kind === 'harvester' && !t.down);
+  const room = riding() ? 95 : 0; // the Earth Mover you ride is big: everyone else keeps clear of it
   vehicles.forEach((t, i) => {
+    if (t.kind === 'mover') return; // driven by you (updateMover)
     const MX = vehHp(t.kind);
     if (inSafeZone(t.x, t.y)) t.hp = Math.min(MX, t.hp + 30 * dt);
     if (t.down && t.hp >= MX) { t.down = false; floatText(t.x, t.y - 44, `${VEH[t.kind].ic} repaired! back to work`, '#9be3ff', 14); refreshUI(); }
@@ -181,11 +183,11 @@ function updateTrucks(dt) {
     } else if (t.kind === 'gunner') {
       // rides on your left flank, a little behind
       if (fromP > 2400) { t.x = player.x - Math.cos(player.a) * 120; t.y = player.y - Math.sin(player.a) * 120; t.nav = null; }
-      const side = 105 * vehScale(t), tx = player.x - Math.cos(player.a) * 30 + Math.sin(player.a) * side, ty = player.y - Math.sin(player.a) * 30 - Math.cos(player.a) * side;
+      const side = 105 * vehScale(t) + room, tx = player.x - Math.cos(player.a) * 30 + Math.sin(player.a) * side, ty = player.y - Math.sin(player.a) * 30 - Math.cos(player.a) * side;
       kitWalk(t, tx, ty, sp * 1.1, dt, 14);
     } else {
       if (fromP > 2400) { t.x = player.x - Math.cos(player.a) * 120; t.y = player.y - Math.sin(player.a) * 120; t.nav = null; }
-      const gap = (lead === player ? 95 : 80) * vehScale(t), dx = t.x - lead.x, dy = t.y - lead.y, d = Math.hypot(dx, dy) || 1;
+      const gap = (lead === player ? 95 + room : 80) * vehScale(t), dx = t.x - lead.x, dy = t.y - lead.y, d = Math.hypot(dx, dy) || 1;
       if (d > gap + 8) kitWalk(t, lead.x + dx / d * gap, lead.y + dy / d * gap, sp, dt, 4);
       else t.moving = false;
       lead = t;
@@ -199,7 +201,7 @@ function updateTrucks(dt) {
 function updateHarvester(t, harvs, sp, fromP, dt) {
   if (fromP > 2400) { t.x = player.x + Math.cos(player.a) * 120; t.y = player.y + Math.sin(player.a) * 120; t.nav = null; }
   const k = harvs.indexOf(t), n = harvs.length, side = (k - (n - 1) / 2) * 84;
-  const ahead = 115 * vehScale(t);
+  const ahead = 115 * vehScale(t) + (riding() ? 120 : 0);
   let tx = player.x + Math.cos(player.a) * ahead - Math.sin(player.a) * side;
   let ty = player.y + Math.sin(player.a) * ahead + Math.cos(player.a) * side;
   // its wood goes in your pouch, so with the pouch full it just rides along, cutter off
@@ -230,6 +232,106 @@ function updateHarvester(t, harvs, sp, fromP, dt) {
       for (let i = 0; i < 3; i++) chip(fx + (Math.random() - .5) * 30, fy - 6, i % 2 ? '#d9a066' : '#6dbb4f');
     }
   }
+}
+
+// ---------- the Earth Mover ----------
+// You ride inside: your stick turns it, and it rolls at MOVER_SPEED whatever your Zoomies or load.
+// Cliffs stop it, but its grinder chews any cliff block in front (CLIFF_HP each, about 3s), and every
+// tree it reaches is flattened into the hopper. Anything caught under it gets crushed.
+const moverSmoke = []; // { x, y, r, t, life } big puffs from the stacks (no gravity, unlike chips)
+function moverBlocked(x, y) {
+  const cx0 = Math.floor((x - MOVER_R) / CELL), cx1 = Math.floor((x + MOVER_R) / CELL);
+  const cy0 = Math.floor((y - MOVER_R) / CELL), cy1 = Math.floor((y + MOVER_R) / CELL);
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+    if (!isCliff(cx, cy)) continue;
+    const nx = Math.max(cx * CELL, Math.min(x, cx * CELL + CELL)), ny = Math.max(cy * CELL, Math.min(y, cy * CELL + CELL));
+    if (Math.hypot(x - nx, y - ny) < MOVER_R) return true;
+  }
+  return false;
+}
+// a cliff block that's gone: open ground (rubble) from now on, saved with the build
+function openCliff(cx, cy) {
+  blasted.add(cx + ',' + cy); buildDirty = true; cliffDmg.delete(cx + ',' + cy);
+  for (const k of buddies) k.nav = null; // re-plan routes: there's a new way through
+  for (const h of hunters) h.nav = null;
+  for (const t of vehicles) t.nav = null;
+}
+// grind every cliff block in the grinder's reach (the front half of the machine) for `amt` damage
+function moverGrind(t, amt) {
+  const gx = t.x + Math.cos(t.a) * MOVER_R * 0.55, gy = t.y + Math.sin(t.a) * MOVER_R * 0.55, R = MOVER_R + 14;
+  let hit = 0;
+  for (let cy = Math.floor((gy - R) / CELL); cy <= Math.floor((gy + R) / CELL); cy++) for (let cx = Math.floor((gx - R) / CELL); cx <= Math.floor((gx + R) / CELL); cx++) {
+    if (!isCliff(cx, cy)) continue;
+    const nx = Math.max(cx * CELL, Math.min(gx, cx * CELL + CELL)), ny = Math.max(cy * CELL, Math.min(gy, cy * CELL + CELL));
+    if (Math.hypot(gx - nx, gy - ny) >= R) continue;
+    const k = cx + ',' + cy, d = (cliffDmg.get(k) || 0) + amt;
+    hit++;
+    const bx = (cx + 0.5) * CELL, by = (cy + 0.5) * CELL;
+    if (Math.random() < 0.5) parts.push({ x: bx + (Math.random() - .5) * 40, y: by - 10, vx: (Math.random() - .5) * 220, vy: -80 - Math.random() * 160, life: 0.5, t: 0, c: Math.random() < 0.3 ? '#ffd23f' : Math.random() < 0.5 ? '#8d8d92' : '#a09c93', s: 2 + Math.random() * 4 });
+    if (d < CLIFF_HP) { cliffDmg.set(k, d); continue; }
+    openCliff(cx, cy);
+    for (let i = 0; i < 26; i++) { const a = Math.random() * 7, v = 80 + Math.random() * 200; parts.push({ x: bx, y: by - 8, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 90, life: 0.6 + Math.random() * 0.5, t: 0, c: i % 3 ? '#8d8d92' : '#6e6e74', s: 3 + Math.random() * 6 }); }
+    floatText(bx, by - 30, '💥 CRUNCH!', '#ffd23f', 18);
+    shake = Math.max(shake, 9);
+  }
+  return hit;
+}
+function updateMover(t, mx, my, dt) {
+  const MX = vehHp('mover');
+  if (inSafeZone(t.x, t.y)) t.hp = Math.min(MX, t.hp + 400 * dt); // the dam crews patch it up fast
+  t.chomp = Math.max(0, (t.chomp || 0) - dt * 3);
+  const steer = mx || my;
+  t.moving = false;
+  if (steer) {
+    // a big machine turns gradually toward where you point
+    const want = Math.atan2(my, mx), da = angDiff(want, t.a);
+    t.a += Math.sign(da) * Math.min(Math.abs(da), MOVER_TURN * dt);
+    const v = MOVER_SPEED * dt, dx = Math.cos(t.a) * v, dy = Math.sin(t.a) * v;
+    // pointing well behind you: turn on the spot first instead of driving off the wrong way
+    if (Math.abs(da) < 1.6) {
+      if (!moverBlocked(t.x + dx, t.y + dy)) { t.x += dx; t.y += dy; t.moving = true; }
+      else if (!moverBlocked(t.x + dx, t.y)) { t.x += dx; t.moving = true; }   // slide along the wall
+      else if (!moverBlocked(t.x, t.y + dy)) { t.y += dy; t.moving = true; }
+    }
+    if (t.moving) t.walk = (t.walk || 0) + v * 0.05;
+    // the grinder only runs while you drive
+    if (moverGrind(t, MOVER_CLIFF_DPS * dt)) t.chomp = 1;
+  }
+  // flatten every tree it reaches: whole trees, straight into the hopper
+  t.chompT = (t.chompT || 0) - dt;
+  if (t.chompT <= 0) {
+    t.chompT = 0.1;
+    const fx = t.x + Math.cos(t.a) * 36, fy = t.y + Math.sin(t.a) * 36, before = state.carry;
+    let n = 0;
+    for (const tr of nearbyTrees(fx, fy, MOVER_R * 1.25)) { fell(tr, Math.cos(t.a + Math.PI / 2) * (tr.x - t.x) + Math.sin(t.a + Math.PI / 2) * (tr.y - t.y) >= 0 ? 1 : -1, false, undefined, true); n++; }
+    if (n) { t.chomp = 1; t.gain = (t.gain || 0) + state.carry - before; t.spill = (t.spill || 0) + (isFull() ? n : 0); }
+    // squash anything underneath
+    for (const f of foesNear(t.x, t.y, MOVER_R + 14)) hitFoe(f, MOVER_CRUSH * 0.1, t);
+  }
+  // one tally of the wood every so often, not a number per tree
+  t.gainT = (t.gainT || 0) + dt;
+  if (t.gainT > 0.7) {
+    if (t.gain >= 1) floatText(t.x, t.y - 140, `+${fmt(t.gain)} 🏭`, '#fff3a0', 20);
+    else if (t.spill) floatText(t.x, t.y - 140, 'HOPPER FULL → DAM', '#ff8a6b', 17);
+    t.gain = 0; t.spill = 0; t.gainT = 0;
+  }
+  // smoke from the three stacks, faster when it works
+  t.smokeT = (t.smokeT || 0) - dt;
+  if (t.smokeT <= 0) {
+    t.smokeT = t.moving || t.chomp > 0 ? 0.09 : 0.3;
+    const sx = -62 * MOVER_SC, sy = [-30, 0, 30][Math.floor(Math.random() * 3)] * MOVER_SC, c = Math.cos(t.a), sn = Math.sin(t.a);
+    moverSmoke.push({ x: t.x + sx * c - sy * sn, y: t.y + sx * sn + sy * c - 14, r: 10, t: 0, life: 2.2, vx: (Math.random() - .5) * 16 - c * 20, vy: -34 - Math.random() * 14, dark: t.hp < MX * WOUNDED });
+  }
+  for (const b of t.kits) { b.x = t.x; b.y = t.y; }
+  // you're inside
+  player.x = t.x; player.y = t.y; player.a = t.a; player.moving = t.moving;
+}
+function updateMoverSmoke(dt) {
+  for (let i = moverSmoke.length - 1; i >= 0; i--) {
+    const p = moverSmoke[i]; p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.r += 16 * dt;
+    if (p.t > p.life) moverSmoke.splice(i, 1);
+  }
+  if (moverSmoke.length > 120) moverSmoke.splice(0, moverSmoke.length - 120);
 }
 
 // ---------- war wagon guns ----------
@@ -589,8 +691,17 @@ const VEH = {
   trucker:   { kits: TRUCK_KITS, hp: TRUCK_HP, ic: '🚚', nm: 'truck' },
   harvester: { kits: HARV_KITS,  hp: HARV_HP,  ic: '🚜', nm: 'harvester' },
   gunner:    { kits: 6,          hp: 700,      ic: '🪖', nm: 'war wagon' },
+  mover:     { kits: 100,        hp: 15000,    ic: '🏭', nm: 'Earth Mover' },
 };
-const isVehJob = j => j === 'trucker' || j === 'harvester' || j === 'gunner';
+const isVehJob = j => j === 'trucker' || j === 'harvester' || j === 'gunner' || j === 'mover';
+// The Earth Mover: a factory on wheels crewed by 100 kits. You ride inside and steer; it rolls at its own fixed
+// speed (Zoomies and a heavy load don't change it), flattens every tree it touches into its hopper and grinds
+// through cliffs, which have HP only it can wear down (about 3s a block). It crushes foes under its wheels.
+const MOVER_SPEED = 130, MOVER_TURN = 2.6, MOVER_R = 104, MOVER_SC = 1.25; // px/s, rad/s, body radius against cliffs, drawing scale
+const CLIFF_HP = 100, MOVER_CLIFF_DPS = 34;                 // a block lasts CLIFF_HP / MOVER_CLIFF_DPS ≈ 2.9s
+const MOVER_CRUSH = 400, MOVER_HOPPER = 10;                 // crush dmg/s; hopper = 10 × your pouch (at least 50K)
+const cliffDmg = new Map();                                 // 'cx,cy' → damage taken (not saved: a half-eaten block heals on reload)
+const riding = () => vehicles.find(o => o.kind === 'mover');
 // The War Wagon: 6 warriors crew one fighting vehicle that transforms as it levels (Lv1 Humvee → Lv10 Starbreaker).
 // Its turret alone out-damages its 6 warriors on foot; the crew also shoots from the hatches (jabDmg × 0.6 each).
 // dps = turret damage per second, cd = seconds between shots, r = splash radius
@@ -614,13 +725,13 @@ const unlocked = kind => kind === 'gunner' ? (state.vsize.gunner ? Math.min(WW_M
 const vstep = kind => { const t = vehOut(kind); return t ? t.step : 0; };
 const wwTier = l => l === undefined ? (vstep('gunner') || unlocked('gunner') || 1) : Math.min(WW_MAX, 1 + l); // no arg: the machine running now
 const wwRange = (tier = wwTier()) => 320 + 15 * tier;
-const vehMaxLv = kind => kind === 'gunner' ? WW_MAX - 1 : VEH_MAX;      // the war wagon's Lv0–9 shows as Lv1–10
-const vehSizeMax = kind => kind === 'gunner' ? 1 : VEH_SIZE_MAX;        // one war wagon, no sizes
+const vehMaxLv = kind => kind === 'gunner' ? WW_MAX - 1 : kind === 'mover' ? 0 : VEH_MAX; // the war wagon's Lv0–9 shows as Lv1–10; the Earth Mover has no upgrades
+const vehSizeMax = kind => kind === 'gunner' || kind === 'mover' ? 1 : VEH_SIZE_MAX;    // one war wagon, one Earth Mover, no sizes
 // You own at most one truck and one harvester. Building one (size 1, at a dam) and growing it (size 2–5) cost wood;
 // each size needs another full crew (truck 4 kits a size, harvester 8) and works like one more vehicle of the old
 // kind. Parking keeps it, crewing it again is free, a wreck kills its crew and knocks it down a size.
 // Separately each has one upgrade track, Lv0–10, that powers up its job (+10% HP a level).
-const VEH_BUILD = { trucker: 1500, harvester: 4000, gunner: 6000 }, VEH_UP = { trucker: 800, harvester: 2000, gunner: 3000 }, VEH_UP_G = { trucker: 1.6, harvester: 1.6, gunner: 1.7 }, VEH_MAX = 10, VEH_SIZE_MAX = 5;
+const VEH_BUILD = { trucker: 1500, harvester: 4000, gunner: 6000, mover: 1000000 }, VEH_UP = { trucker: 800, harvester: 2000, gunner: 3000, mover: 0 }, VEH_UP_G = { trucker: 1.6, harvester: 1.6, gunner: 1.7, mover: 1 }, VEH_MAX = 10, VEH_SIZE_MAX = 5;
 const vsize = kind => state.vsize[kind];
 const vehCost = kind => Math.round(VEH_BUILD[kind] * Math.pow(1.5, state.vsize[kind]));   // build (size 1), then ×1.5 a size
 const vehUpCost = (kind, l) => Math.round(VEH_UP[kind] * Math.pow(VEH_UP_G[kind], l));
@@ -635,7 +746,9 @@ const vehScale = t => t.kind === 'gunner' ? 1 + 0.035 * ((t.step || wwTier()) - 
 const vehicles = []; // { kind, x, y, a, hp, down, kits: [buddies], nav, walk, moving }
 // the truck counts once per size (a size-2 truck carries like two of the old trucks)
 const activeTrucks = () => { const t = state.buddyMode === 'work' && vehicles.find(o => o.kind === 'trucker' && !o.down); return t ? t.step : 0; };
-const cap = () => Math.round(carryCap(state.lv.carry) * (1 + truckBoost() * activeTrucks()));
+const pouchCap = () => Math.round(carryCap(state.lv.carry) * (1 + truckBoost() * activeTrucks()));
+// riding the Earth Mover, your pouch is its hopper
+const cap = () => riding() ? Math.max(50000, pouchCap() * MOVER_HOPPER) : pouchCap();
 const isFull = () => state.carry >= cap() - 0.001;
 // Weight slowdown: based on how full the pouch is (carry / capacity), not raw wood, so it stays
 // relevant at every stage. Curved (^1.3) so a light load is mild and a full load really drags:
@@ -648,14 +761,14 @@ const cost = (u, l) => Math.ceil(u.base * Math.pow(u.g, l));
 const state = {
   wood: 0, carry: 0, total: 0, felledCount: 0, hp: 100, cycle: 0, buddyMode: 'work',
   lv: { teeth: 0, carry: 0, jaw: 0, speed: 0, spear: 0, kteeth: 0, kcarry: 0, timber: 0, dam: 0 },
-  vsize: { trucker: 0, harvester: 0, gunner: 0 }, // vehicle size (0 = not built yet, up to VEH_SIZE_MAX)
-  vlv: { trucker: 0, harvester: 0, gunner: 0 },
+  vsize: { trucker: 0, harvester: 0, gunner: 0, mover: 0 }, // vehicle size (0 = not built yet, up to VEH_SIZE_MAX)
+  vlv: { trucker: 0, harvester: 0, gunner: 0, mover: 0 },
   kills: 0, lost: 0,                  // running tallies: enemies killed, beavers lost  // vehicle upgrade levels
   gear: Array(10).fill(0),
   day: 0,      // days survived (storms come every STORM_EVERY)
   storm: null, // { k: 'N'|'E'|'S'|'W', t: seconds left }
   equip: { armor: -1, weapon: -1 }, // GEAR index worn in each slot (-1 = none) // warrior gear levels, one per GEAR item (0 = not found yet)
-  fam: { idle: 0, worker: 0, warrior: 0, trucker: 0, harvester: 0, gunner: 0 }, // kits by job (truckers in 4s, harvesters in 8s)
+  fam: { idle: 0, worker: 0, warrior: 0, trucker: 0, harvester: 0, gunner: 0, mover: 0 }, // kits by job (truckers in 4s, harvesters in 8s)
   mates: 0,      // females found so far (each one is farther out)
   females: [],   // [{ st: 'wild'|'follow'|'nest', x, y, t }]: several wild at once, up to FOLLOW_MAX following
   felled: new Set(),
@@ -679,7 +792,7 @@ const NURSERY_T = 4 * CYCLE; // a nursery's kit takes 4 full day/night cycles
 const WOLF_DMG = 15, WOLF_BITE_CD = 1.3, WOLF_SPEED = 150, WOLF_LUNGE = 235, PACK = 3, BUDDY_HP = 45;
 const WOUNDED = 0.5; // a kit at or below half HP limps home to heal; at 0 it dies for good
 const WOLF_HP = 120, WARRIOR_HP = 80, JAB_CD = 1.0, GESTATION = 120; // one full day + night
-const famSize = () => state.fam.idle + state.fam.worker + state.fam.warrior + state.fam.trucker + state.fam.harvester + state.fam.gunner;
+const famSize = () => state.fam.idle + state.fam.worker + state.fam.warrior + state.fam.trucker + state.fam.harvester + state.fam.gunner + state.fam.mover;
 const wolves = [];
 // Zombies: slow, tanky undead beavers that come in hordes. Lots of HP, weak bites, shamble at well
 // under half your speed. Two hordes rise each night (at dusk and at midnight) and crumble at dawn;
@@ -832,7 +945,7 @@ function load() {
     // Kit Teeth briefly started at the player's teeth level; saves from before kv 1 start it from scratch
     if (!s.kv) state.lv.kteeth = 0;
     if (s.fam) Object.assign(state.fam, s.fam);
-    if (Array.isArray(s.vh)) { const [a, b, c, d] = s.vh; state.vsize.trucker = Math.min(VEH_SIZE_MAX, a | 0); state.vsize.harvester = Math.min(VEH_SIZE_MAX, b | 0); /* older saves: vehicles owned → size */ state.vlv.trucker = Math.min(VEH_MAX, c | 0); state.vlv.harvester = Math.min(VEH_MAX, d | 0); state.vsize.gunner = Math.min(1, s.vh[4] | 0); state.vlv.gunner = Math.min(WW_MAX - 1, s.vh[5] | 0); }
+    if (Array.isArray(s.vh)) { const [a, b, c, d] = s.vh; state.vsize.trucker = Math.min(VEH_SIZE_MAX, a | 0); state.vsize.harvester = Math.min(VEH_SIZE_MAX, b | 0); /* older saves: vehicles owned → size */ state.vlv.trucker = Math.min(VEH_MAX, c | 0); state.vlv.harvester = Math.min(VEH_MAX, d | 0); state.vsize.gunner = Math.min(1, s.vh[4] | 0); state.vlv.gunner = Math.min(WW_MAX - 1, s.vh[5] | 0); state.vsize.mover = Math.min(1, s.vh[6] | 0); }
     if (Array.isArray(s.g)) s.g.forEach((l, i) => { if (i < state.gear.length) state.gear[i] = Math.max(0, Math.min(GEAR_MAX, l | 0)); }); // warrior gear (saves before gear have none)
     state.day = s.dy | 0;
     state.kills = s.kk | 0; state.lost = s.kl | 0; // saves before the tallies start at 0
@@ -856,7 +969,7 @@ function save() {
   const r = n => Math.round(n * 100) / 100;
   setCookie('db_save', encodeURIComponent(JSON.stringify({
     wood: r(state.wood), carry: r(state.carry), total: r(state.total), felledCount: state.felledCount,
-    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates, kv: 1, dy: state.day, kk: state.kills, kl: state.lost, st: state.storm ? [state.storm.k, Math.round(state.storm.t)] : 0, g: state.gear, eq: [state.equip.armor, state.equip.weapon], vh: [state.vsize.trucker, state.vsize.harvester, state.vlv.trucker, state.vlv.harvester, state.vsize.gunner, state.vlv.gunner],
+    lv: state.lv, hp: Math.ceil(player.hp), cycle: Math.round(state.cycle), buddyMode: state.buddyMode, fam: state.fam, mates: state.mates, kv: 1, dy: state.day, kk: state.kills, kl: state.lost, st: state.storm ? [state.storm.k, Math.round(state.storm.t)] : 0, g: state.gear, eq: [state.equip.armor, state.equip.weapon], vh: [state.vsize.trucker, state.vsize.harvester, state.vlv.trucker, state.vlv.harvester, state.vsize.gunner, state.vlv.gunner, state.vsize.mover],
     fem: state.females.map(f => [['wild', 'follow', 'nest'].indexOf(f.st), Math.round(f.x), Math.round(f.y), Math.round(f.t || 0)]), px: Math.round(state.px), py: Math.round(state.py),
   })));
   if (buildDirty || nurseries.length) { // nurseries tick, so their progress is written every save
@@ -898,7 +1011,7 @@ function newKit(job, x, y) {
 // Build the family from the saved job counts.
 function syncBuddies() {
   buddies.length = 0;
-  for (const job of ['worker', 'warrior', 'idle', 'trucker', 'harvester', 'gunner']) for (let i = 0; i < state.fam[job]; i++) {
+  for (const job of ['worker', 'warrior', 'idle', 'trucker', 'harvester', 'gunner', 'mover']) for (let i = 0; i < state.fam[job]; i++) {
     newKit(job, DAM_X + (Math.random() - .5) * 80, DAM_Y + (Math.random() - .5) * 40);
   }
 }
@@ -911,7 +1024,10 @@ function syncVehicles() {
     const tk = buddies.filter(b => b.job === kind), K = VEH[kind].kits;
     state.vsize[kind] = Math.min(vehSizeMax(kind), Math.max(state.vsize[kind], Math.floor(tk.length / K)));
     const st = Math.min(unlocked(kind), Math.floor(tk.length / K));
-    if (st >= 1) makeVehicle(kind, tk.splice(0, st * K), DAM_X + 120 + vehicles.length * 40, DAM_Y + 40);
+    if (st >= 1) {
+      const t = makeVehicle(kind, tk.splice(0, st * K), DAM_X + 120 + vehicles.length * 40, DAM_Y + 40);
+      if (kind === 'mover') { t.x = player.x; t.y = player.y; } // you were riding it
+    }
     for (const b of tk) { b.job = 'idle'; state.fam[kind]--; state.fam.idle++; } // leftovers rest
   }
 }
@@ -943,7 +1059,7 @@ function assign(job, dir) {
 // Crews only ever come from free (resting) kits: to crew a vehicle, free kits from other jobs with − first.
 const crewPool = () => buddies.filter(b => b.job === 'idle').sort((p, q) => (p.down - q.down) || (inSafeZone(q.x, q.y) - inSafeZone(p.x, p.y)));
 const nag = (msg) => { if (now - lockNag > 1.5) { lockNag = now; floatText(player.x, player.y - 44, msg, '#ffd678', 15); } };
-const stepName = (kind, st) => kind === 'gunner' ? `Lv${st} ${WW[st].nm}` : `size ${st} ${VEH[kind].nm}`;
+const stepName = (kind, st) => kind === 'gunner' ? `Lv${st} ${WW[st].nm}` : kind === 'mover' ? 'the Earth Mover' : `size ${st} ${VEH[kind].nm}`;
 const vehLabel = kind => stepName(kind, vstep(kind) || unlocked(kind) || 1);
 const vehLast = {}; // the step it ran at before you parked it (R/T/Y sends it back out at that)
 // + puts one more full crew of free kits aboard (sending it out at step 1); − sends one crew home (parking it from step 1).
@@ -962,14 +1078,17 @@ function vehStep(kind, d, quiet) {
     refreshUI(); save(); return;
   }
   if (!max) return nag(`${V.ic} Build a ${V.nm} first (Vehicles, at a dam)`);
-  if (cur >= max) return nag(kind === 'gunner' ? `🪖 Lv${max} is the highest you've unlocked` : `${V.ic} Size ${max} is the biggest you've built`);
+  if (cur >= max) return nag(kind === 'gunner' ? `🪖 Lv${max} is the highest you've unlocked` : kind === 'mover' ? '🏭 The Earth Mover is already rolling' : `${V.ic} Size ${max} is the biggest you've built`);
   const kits = crewPool().slice(0, V.kits);
   if (kits.length < V.kits) return nag(`🍼 ${stepName(kind, cur + 1)} needs ${V.kits} free kits (${state.fam.idle} free): tap − on another job first`);
   for (const b of kits) { state.fam.idle--; state.fam[kind]++; }
   if (!t) {
-    const x = kits.reduce((a, b) => a + b.x, 0) / kits.length, y = kits.reduce((a, b) => a + b.y, 0) / kits.length;
-    t = makeVehicle(kind, kits, x, y); t.ta = t.a;
-    if (!quiet) floatText(t.x, t.y - 44, kind === 'gunner' ? `🪖 ${WW[1].nm.toUpperCase()} ROLLS OUT!` : kind === 'trucker' ? `🚚 TRUCK OUT! +${Math.round(truckBoost() * 100)}% carry` : '🚜 HARVESTER OUT! Clears the way ahead', '#9be3ff', 18);
+    // the Earth Mover rolls up to you and you climb in; the others start where their crew is
+    const mv = kind === 'mover', x = mv ? player.x : kits.reduce((a, b) => a + b.x, 0) / kits.length, y = mv ? player.y : kits.reduce((a, b) => a + b.y, 0) / kits.length;
+    t = makeVehicle(kind, kits, x, y); t.a = mv ? player.a : t.a; t.ta = t.a;
+    if (mv && moverBlocked(t.x, t.y)) moverGrind(t, 999); // too tight a spot: it clears room for itself
+    if (!quiet) floatText(t.x, t.y - (mv ? 120 : 44), mv ? '🏭 EARTH MOVER ROLLS OUT! You\'re driving' : kind === 'gunner' ? `🪖 ${WW[1].nm.toUpperCase()} ROLLS OUT!` : kind === 'trucker' ? `🚚 TRUCK OUT! +${Math.round(truckBoost() * 100)}% carry` : '🚜 HARVESTER OUT! Clears the way ahead', '#9be3ff', mv ? 22 : 18);
+    if (mv) shake = Math.max(shake, 10);
     for (let i = 0; i < 12; i++) chip(t.x + (Math.random() - .5) * 50, t.y - 6, i % 2 ? '#d94c3a' : '#ffd23f');
   } else {
     const f = t.hp / vehHp(kind);
@@ -989,6 +1108,7 @@ function assignVehicle(kind, dir) {
     const N = t.kits.length;
     t.kits.forEach((b, i) => { b.job = 'idle'; b.down = false; b.hp = maxHpOf(b); b.x = t.x + (i - N / 2) * 12; b.y = t.y + 10; });
     state.fam[kind] -= N; state.fam.idle += N;
+    if (kind === 'mover') { player.x = t.x; player.y = t.y; moveCollide(player, player.x, player.y, 16); } // you climb out where it stood
     floatText(t.x, t.y - 40, `🏠 ${V.nm} parked (still yours), ${N} kits free`, '#fff3a0', 14);
     refreshUI(); save(); return;
   }
@@ -1032,6 +1152,7 @@ window.addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 'r') assignVehicle('trucker', vehicles.some(o => o.kind === 'trucker') ? -1 : 1); // crew / park
   if (e.key.toLowerCase() === 't') assignVehicle('harvester', vehicles.some(o => o.kind === 'harvester') ? -1 : 1);
   if (e.key.toLowerCase() === 'y') assignVehicle('gunner', vehicles.some(o => o.kind === 'gunner') ? -1 : 1);
+  if (e.key.toLowerCase() === 'f') assignVehicle('mover', vehicles.some(o => o.kind === 'mover') ? -1 : 1);
   if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(e.key.toLowerCase())) e.preventDefault();
 });
 window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
@@ -1095,13 +1216,14 @@ const KJOBS = [
   { j: 'trucker', ic: '🚚', nm: 'Truck crew', key: 'R', col: '#5aa8e0', veh: true },
   { j: 'harvester', ic: '🚜', nm: 'Harvester crew', key: 'T', col: '#7fd37a', veh: true },
   { j: 'gunner', ic: '🪖', nm: 'War wagon crew', key: 'Y', col: '#b48be8', veh: true },
+  { j: 'mover', ic: '🏭', nm: 'Earth Mover crew', key: 'F', col: '#9aa3ad', veh: true },
 ];
 famEl.innerHTML = `<div class="kBudget"><div class="kTop"><span class="kFreeN" id="kFree">0</span><span class="kFreeL">free kits<br><small id="kTotal"></small></span></div>
   <div class="kBar" id="kBar"></div></div>
   <div class="kRows">${KJOBS.map(k => `<div class="kRow" id="kr_${k.j}"><span class="kDot" style="background:${k.col}"></span><span class="kIc">${k.ic}</span>
     <div class="kTx"><b>${k.nm} <i>[${k.key}]</i></b><small class="kDs"></small></div><b class="kN"></b>
     <button class="kB" data-j="${k.j}" data-d="-1" aria-label="Free ${k.veh ? 'one crew of' : 'one'} ${k.nm}">−</button><button class="kB plus" data-j="${k.j}" data-d="1" aria-label="Add ${k.veh ? 'one crew to' : 'one'} ${k.nm}">+</button></div>`).join('')}</div>
-  <div class="famHint">+ only ever uses free kits · − frees them · vehicles take a whole crew per tap (truck 4, harvester 8, war wagon 6)</div>
+  <div class="famHint">+ only ever uses free kits · − frees them · vehicles take a whole crew per tap (truck 4, harvester 8, war wagon 6, Earth Mover 100)</div>
   <button class="kAll" id="kAll">🏠 Everyone rests (free every kit)</button>
   <div class="famNote" id="famNote"></div>`;
 famEl.querySelectorAll('.kB').forEach(b => { b.onclick = () => assign(b.dataset.j, +b.dataset.d); });
@@ -1169,6 +1291,7 @@ const VUP = [
   { kind: 'harvester', ic: '🚜', up: 'Sharper Blades', what: n => `cuts ${harvTrees() * n} trees at once`, ds: l => `${Math.round(harvPow(l) * 100)}% chop power · ${harvTrees(l)} trees per size · ${Math.round(HARV_HP * (1 + 0.1 * l))} HP per size` },
   { kind: 'gunner', ic: '🪖', up: l => l + 1 < WW_MAX ? `Unlock → ${WW[wwTier(l + 1)].nm}` : 'Starbreaker Dreadnought', what: n => `${WW[n].w} · ${WW[n].dps} dmg/s`,
     ds: l => `Lv${wwTier(l)} ${WW[wwTier(l)].nm}: ${WW[wwTier(l)].dps} dmg/s · ${WW[wwTier(l)].hp} HP · crew ${6 * wwTier(l)}` },
+  { kind: 'mover', ic: '🏭', up: '', what: () => 'you\'re driving · eats trees and cliffs', ds: () => '' },
 ];
 const vehCards = VUP.map(v => {
   const el = document.createElement('div');
@@ -1185,7 +1308,7 @@ const vehCards = VUP.map(v => {
 });
 const vehNote = document.createElement('div');
 vehNote.className = 'famHint';
-vehNote.textContent = 'Buying a size or level unlocks it; − / + choose how many crews ride, one step at a time (truck 4 kits, harvester 8, war wagon 6), from 1 up to what you have unlocked. Crews only come from free kits. A wreck kills the crew aboard and knocks a size off (the war wagon is lost, but keeps its levels for a rebuild).';
+vehNote.textContent = 'Buying a size or level unlocks it; − / + choose how many crews ride, one step at a time (truck 4 kits, harvester 8, war wagon 6), from 1 up to what you have unlocked. Crews only come from free kits. A wreck kills the crew aboard and knocks a size off (the war wagon is lost, but keeps its levels for a rebuild; a wrecked Earth Mover is gone, all 100 kits with it).';
 secVeh.appendChild(vehNote);
 function buyVehUp(v) {
   const l = state.vlv[v.kind];
@@ -1219,7 +1342,7 @@ function refreshKits(fs, capN) {
     }
     const V = VEH[k.j], max = unlocked(k.j), t = vehOut(k.j), st = t ? t.step : 0, ww = k.j === 'gunner';
     const now_ = st ? (ww ? `Lv${st} ${WW[st].nm}` : `size ${st}`) : 'parked';
-    row.querySelector('.kDs').textContent = !max ? `build it first (Vehicles below)` : `${now_}${t && t.down ? ' (repairing)' : ''} · ${ww ? `up to Lv${max}` : `up to size ${max}`} · ${V.kits} kits a step`;
+    row.querySelector('.kDs').textContent = !max ? `build it first (Vehicles below)` : k.j === 'mover' ? (st ? 'rolling · you\'re driving' : `parked · needs ${V.kits} free kits`) : `${now_}${t && t.down ? ' (repairing)' : ''} · ${ww ? `up to Lv${max}` : `up to size ${max}`} · ${V.kits} kits a step`;
     row.querySelector('[data-d="-1"]').disabled = !st;
     row.querySelector('[data-d="1"]').disabled = !max || st >= max || free < V.kits;
   }
@@ -1229,27 +1352,27 @@ function refreshVeh(safeNow) {
   const free = state.fam.idle;
   VUP.forEach((v, i) => {
     const el = vehCards[i], V = VEH[v.kind], sz = state.vsize[v.kind], max = unlocked(v.kind), t = vehOut(v.kind), st = t ? t.step : 0;
-    const l = state.vlv[v.kind], maxed = l >= vehMaxLv(v.kind), c = vehCost(v.kind), szMax = sz >= vehSizeMax(v.kind), ww = v.kind === 'gunner';
+    const l = state.vlv[v.kind], maxed = l >= vehMaxLv(v.kind), c = vehCost(v.kind), szMax = sz >= vehSizeMax(v.kind), ww = v.kind === 'gunner', mv = v.kind === 'mover';
     el.classList.toggle('out', !!t); el.classList.toggle('none', !max);
-    el.querySelector('.vNm').innerHTML = `${V.nm[0].toUpperCase() + V.nm.slice(1)} ${!max ? '<i>not built</i>' : ww ? `<i>Lv${max} unlocked</i>` : `<i>size ${max} unlocked</i>`}`;
-    el.querySelector('.vDs').textContent = !max ? (ww ? `Drives beside you and blasts every foe in range. Each level is a new machine (Humvee → Starbreaker) and needs one more crew of 6.` : v.kind === 'trucker' ? `Follows you and multiplies your pouch. Each size needs one more crew of ${V.kits}.` : `Drives ahead of you and mows down trees. Each size needs one more crew of ${V.kits}.`)
+    el.querySelector('.vNm').innerHTML = `${V.nm[0].toUpperCase() + V.nm.slice(1)} ${!max ? '<i>not built</i>' : ww ? `<i>Lv${max} unlocked</i>` : mv ? '' : `<i>size ${max} unlocked</i>`}`;
+    el.querySelector('.vDs').textContent = !max ? (mv ? `A factory on wheels. You ride inside and steer; it rolls at its own speed, flattens every tree into a hopper 10× your pouch and grinds through cliffs (about 3s a block). Crushes foes. ${fmt(VEH.mover.hp)} HP. Crew of 100.` : ww ? `Drives beside you and blasts every foe in range. Each level is a new machine (Humvee → Starbreaker) and needs one more crew of 6.` : v.kind === 'trucker' ? `Follows you and multiplies your pouch. Each size needs one more crew of ${V.kits}.` : `Drives ahead of you and mows down trees. Each size needs one more crew of ${V.kits}.`)
       : t ? `${t.kits.length} kits aboard · ${v.what(st)}` : `Parked · + sends it out (${V.kits} free kits a step)`;
     el.querySelector('.vSt').textContent = !max ? '' : t ? (t.down ? '🔧 repairing' : '✅ out') : '🅿️ parked';
     const stepEl = el.querySelector('.vStep');
     stepEl.style.display = max ? '' : 'none';
-    stepEl.querySelector('b').textContent = !t ? '🅿️ Parked' : ww ? `Lv${st} ${WW[st].nm}` : `Size ${st}`;
-    stepEl.querySelector('small').textContent = `${st * V.kits} kits aboard · up to ${ww ? 'Lv' + max : 'size ' + max}`;
+    stepEl.querySelector('b').textContent = !t ? '🅿️ Parked' : ww ? `Lv${st} ${WW[st].nm}` : mv ? '🏭 Rolling' : `Size ${st}`;
+    stepEl.querySelector('small').textContent = mv ? `${st * V.kits} kits aboard · + takes ${V.kits} free kits (${free} free)` : `${st * V.kits} kits aboard · up to ${ww ? 'Lv' + max : 'size ' + max}`;
     stepEl.querySelector('[data-s="-1"]').disabled = !st;
     stepEl.querySelector('[data-s="1"]').disabled = st >= max || free < V.kits;
     const sb = el.querySelector('.vSize');
-    sb.style.display = ww && sz ? 'none' : '';
+    sb.style.display = (ww || mv) && sz ? 'none' : '';
     sb.textContent = szMax ? 'Biggest size unlocked' : sz ? `⬆ Unlock size ${sz + 1} · 🪵${fmt(c)}` : `🔨 Build · 🪵${fmt(c)}`;
     sb.disabled = szMax || !safeNow || state.wood < c;
     const ub = el.querySelector('.vUp');
     ub.querySelector('.nm').innerHTML = ww ? v.up(l) : `${v.up} <span class="lv">${l ? 'Lv' + l : ''}</span>`;
     ub.querySelector('.ds').textContent = maxed ? `${v.ds(l)} · MAXED` : `${v.ds(l)} → ${v.ds(l + 1)}`;
     ub.querySelector('.cost').textContent = maxed ? '—' : '🪵' + fmt(vehUpCost(v.kind, l));
-    ub.style.display = sz ? '' : 'none';
+    ub.style.display = sz && !mv ? '' : 'none';
     ub.disabled = maxed || state.wood < vehUpCost(v.kind, l) || !safeNow;
   });
 }
@@ -1612,10 +1735,7 @@ function updateBlasts(dt) {
   }
 }
 function boom(b) {
-  blasted.add(b.cx + ',' + b.cy); buildDirty = true;
-  for (const k of buddies) k.nav = null; // re-plan routes: there's a new way through
-  for (const h of hunters) h.nav = null;
-  for (const t of vehicles) t.nav = null;
+  openCliff(b.cx, b.cy);
   for (let i = 0; i < 46; i++) {
     const a = Math.random() * 7, v = 120 + Math.random() * 260;
     parts.push({ x: b.x, y: b.y - 10, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 80, life: 0.7 + Math.random() * 0.7, t: 0, c: i % 4 === 0 ? '#ff8a3d' : i % 4 === 1 ? '#ffe14d' : i % 2 ? '#8d8d92' : '#6e6e74', s: 3 + Math.random() * 6 });
@@ -1735,6 +1855,7 @@ function popNest(t) {
 
 function hurtPlayer(amt) {
   if (now < invulnUntil || inSafeZone(player.x, player.y)) return;
+  const mv = riding(); if (mv) { hurtTruck(mv, amt); return; } // you're inside: the machine takes it
   player.hp -= amt; hurtT = now;
   floatText(player.x + (Math.random() - .5) * 20, player.y - 34, '-' + amt, '#ff5a4a', 18);
   shake = Math.max(shake, 5);
@@ -1789,7 +1910,7 @@ function spawnPack() {
 
 function beaverTargets() {
   const out = [];
-  if (now >= invulnUntil && !inSafeZone(player.x, player.y)) out.push(player);
+  if (now >= invulnUntil && !inSafeZone(player.x, player.y) && !riding()) out.push(player); // in the Earth Mover, foes go for the machine
   for (const b of buddies) if (!isVehJob(b.job) && !inSafeZone(b.x, b.y)) out.push(b); // wounded kits limping home can still be finished off
   for (const t of vehicles) if (!inSafeZone(t.x, t.y)) out.push(t);
   return out;
@@ -1818,11 +1939,12 @@ function hurtTruck(t, amt) {
   const V = VEH[t.kind];
   if (t.hp <= 0) {
     vehicles.splice(vehicles.indexOf(t), 1);
+    if (t.kind === 'mover') { player.x = t.x; player.y = t.y; moveCollide(player, player.x, player.y, 16); invulnUntil = now + 2.5; shake = Math.max(shake, 18); booms.push({ x: t.x, y: t.y, t0: now, r: 160 }); } // thrown clear
     state.vsize[t.kind] = Math.max(0, state.vsize[t.kind] - 1); // a wreck knocks it down a size (size 1: gone)
     floatText(t.x, t.y - 64, `💥 ${V.nm.toUpperCase()} WRECKED! ${t.kits.length} kits lost${state.vsize[t.kind] ? ` · down to size ${state.vsize[t.kind]}` : ''}`, '#ff5a4a', 20);
     for (let i = 0; i < 20; i++) chip(t.x + (Math.random() - .5) * 60, t.y - 8, i % 3 ? '#555' : '#d94c3a');
     for (const b of t.kits) { b.x = t.x + (Math.random() - .5) * 50; b.y = t.y + (Math.random() - .5) * 30; killKit(b, true); }
-  } else if (!t.down && t.hp <= vehHp(t.kind) * WOUNDED) {
+  } else if (!t.down && t.hp <= vehHp(t.kind) * WOUNDED && t.kind !== 'mover') { // the Earth Mover keeps going: drive it to a dam to patch it up
     t.down = true; t.goal = null;
     floatText(t.x, t.y - 54, `${V.ic} ${V.nm} smoking! driving home for repairs`, '#ff8a6b', 14);
     refreshUI();
@@ -3059,7 +3181,7 @@ function updateWolves(dt) {
 }
 
 // `by` is the worker kit that felled it (its own pouch), or undefined for the player
-function fell(t, dir, chained, by) {
+function fell(t, dir, chained, by, quiet) {
   if (state.felled.has(t.key)) return;
   state.felled.add(t.key);
   if (hasNest(t)) popNest(t);
@@ -3072,6 +3194,7 @@ function fell(t, dir, chained, by) {
   state.felledCount++;
   woodWindow.push([now, T.wood]);
   falling.push({ ...t, dir, t0: now, chained, by });
+  if (quiet) { shake = Math.max(shake, 3); return; } // the Earth Mover sums up its wood itself
   floatText(t.x, t.y - T.r * 2, '+' + fmt(Math.max(1, gain)) + (by ? ' 🧺' : ' 🎒'), chained ? '#ffb347' : by ? '#ffe0b0' : '#fff3a0', (by ? 13 : 16) + t.t * 3);
   if (spilled > 0.5) floatText(t.x, t.y - T.r * 2 + 22, fmt(spilled) + ' dropped', '#ff8a6b', 13);
   shake = Math.max(shake, 2 + t.t * 1.5);
@@ -3122,9 +3245,10 @@ function update(dt) {
     const d = Math.hypot(dx, dy);
     if (d > (pointer.touch ? 8 : 20)) { mx = dx / d; my = dy / d; }
   }
-  const ml = Math.hypot(mx, my);
+  const ml = Math.hypot(mx, my), mover = riding();
   player.moving = ml > 0;
-  if (ml > 0) {
+  if (mover) updateMover(mover, ml ? mx / ml : 0, ml ? my / ml : 0, dt);
+  else if (ml > 0) {
     mx /= ml; my /= ml;
     const inWater = inWaterAt(player.x, player.y);
     const sp = 170 * Math.pow(1.08, state.lv.speed) * (inWater ? SWIM : stormSlow(player.x, player.y)) * weightMult();
@@ -3180,6 +3304,7 @@ function update(dt) {
   // auto-chomp
   player.chompT -= dt;
   player.chomp = Math.max(0, player.chomp - dt * 5);
+  if (mover) player.chompT = 0.3; // in the cab: the machine does the chewing
   if (player.chompT <= 0 && isFull()) {
     player.chompT = 0.3;
     if (now - fullNag > 2.5 && nearbyTrees(player.x, player.y, 60).length) {
@@ -3273,6 +3398,7 @@ function update(dt) {
   updateZombies(dt);
   updateGearFx(dt);
   updateWarFx(dt);
+  updateMoverSmoke(dt);
   updateChests();
   updateEagles(dt);
   updateHunters(dt);
@@ -3727,6 +3853,117 @@ function drawHarvester(t) {
     ctx.fillText('z z z', t.x, t.y - 36 - Math.sin(now * 3) * 3);
   }
 }
+// The Earth Mover, seen from above: a brick factory hall with a sawtooth glass roof and three smokestacks,
+// a yellow cab up front (you're in it, hard hat on), a conveyor feeding the hall, six giant wheels and
+// a full-width grinder drum. Local frame: x points the way it drives.
+function drawMover(t) {
+  const k = t.walk || 0, hurt = t.hp < vehHp('mover') * WOUNDED, grind = t.chomp > 0 || t.moving;
+  ctx.save();
+  ctx.translate(t.x, t.y);
+  ctx.scale(MOVER_SC, MOVER_SC);
+  ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.beginPath(); ctx.ellipse(4, 12, 112, 84, 0, 0, 7); ctx.fill();
+  const rumble = grind ? (Math.random() - 0.5) * 1.6 : 0;
+  ctx.translate(rumble, rumble - 6);
+  ctx.rotate(t.a);
+  // six giant wheels with rolling treads
+  for (const wy of [-70, 70]) for (const wx of [-62, -2, 58]) {
+    ctx.fillStyle = '#1b1b1b'; ctx.beginPath(); ctx.roundRect(wx - 23, wy - 11, 46, 22, 7); ctx.fill();
+    ctx.strokeStyle = '#3d3d3d'; ctx.lineWidth = 3;
+    for (let x = -21 + ((k * 14) % 7); x < 22; x += 7) { ctx.beginPath(); ctx.moveTo(wx + x, wy - 10); ctx.lineTo(wx + x, wy + 10); ctx.stroke(); }
+    ctx.fillStyle = '#8a8f96'; ctx.beginPath(); ctx.roundRect(wx - 8, wy - (wy < 0 ? 4 : 1) - 2, 16, 7, 3); ctx.fill();
+  }
+  // steel chassis
+  ctx.fillStyle = '#2f3237'; ctx.beginPath(); ctx.roundRect(-98, -62, 186, 124, 10); ctx.fill();
+  ctx.fillStyle = '#41454c'; ctx.beginPath(); ctx.roundRect(-94, -58, 178, 116, 8); ctx.fill();
+  // grinder drum across the whole front, teeth racing round when it works
+  ctx.fillStyle = '#555a61'; ctx.fillRect(84, -10, 10, 20);
+  ctx.fillStyle = '#3a3a3a'; ctx.beginPath(); ctx.roundRect(90, -82, 22, 164, 8); ctx.fill();
+  ctx.fillStyle = '#5b5b5b'; ctx.fillRect(94, -80, 4, 160);
+  const spin = now * (grind ? 9 : 1.2);
+  ctx.fillStyle = '#dcdcdc';
+  for (let i = 0; i < 16; i++) { const y = -80 + ((i * 10 + spin * 40) % 160); ctx.beginPath(); ctx.moveTo(110, y); ctx.lineTo(120, y + 4); ctx.lineTo(110, y + 8); ctx.fill(); }
+  ctx.fillStyle = '#ffd23f'; for (const y of [-84, 76]) ctx.fillRect(88, y, 26, 8); // drum end caps
+  // hazard-striped bumper
+  ctx.save(); ctx.beginPath(); ctx.rect(78, -62, 10, 124); ctx.clip();
+  ctx.fillStyle = '#ffd23f'; ctx.fillRect(78, -62, 10, 124); ctx.fillStyle = '#1b1b1b';
+  for (let y = -70; y < 70; y += 14) { ctx.beginPath(); ctx.moveTo(78, y); ctx.lineTo(88, y + 7); ctx.lineTo(88, y + 14); ctx.lineTo(78, y + 7); ctx.fill(); }
+  ctx.restore();
+  // conveyor up the side, carrying chips into the hall
+  ctx.fillStyle = '#26282c'; ctx.fillRect(28, 44, 56, 12);
+  ctx.fillStyle = '#c49a5e';
+  for (let x = 28 + ((now * (grind ? 60 : 8)) % 12); x < 82; x += 12) { ctx.beginPath(); ctx.roundRect(84 - (x - 28) - 8, 46, 7, 8, 2); ctx.fill(); }
+  // the factory hall: brick walls, sawtooth roof with glass strips
+  const brick = hurt ? '#6d4038' : '#a4483a', mortar = hurt ? '#4f2d28' : '#7a3328';
+  ctx.fillStyle = mortar; ctx.beginPath(); ctx.roundRect(-92, -56, 122, 98, 6); ctx.fill();
+  ctx.fillStyle = brick; ctx.beginPath(); ctx.roundRect(-89, -53, 116, 92, 5); ctx.fill();
+  ctx.strokeStyle = mortar; ctx.lineWidth = 1;
+  for (let y = -48; y < 38; y += 7) { ctx.beginPath(); ctx.moveTo(-89, y); ctx.lineTo(27, y); ctx.stroke(); }
+  const lit = darkness() > 0.3;
+  for (let i = 0; i < 4; i++) { // roof bays: dark slope + glass
+    const x0 = -84 + i * 27;
+    ctx.fillStyle = hurt ? '#4a2a24' : '#6b2f26'; ctx.fillRect(x0, -48, 16, 82);
+    ctx.fillStyle = lit ? '#ffe9a0' : '#9fd0ee'; ctx.fillRect(x0 + 16, -48, 8, 82);
+    ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(x0 + 17, -46, 2, 78);
+  }
+  // kits peering out of windows down both long walls
+  const wob = t.moving ? Math.sin(k * 3) * 0.7 : 0;
+  for (const wy of [-58, 46]) for (let i = 0; i < 5; i++) {
+    const wx = -80 + i * 22;
+    ctx.fillStyle = lit ? '#ffe9a0' : '#cfe8f5'; ctx.fillRect(wx, wy, 14, 12);
+    ctx.save(); ctx.translate(wx + 7, wy + 6); ctx.rotate(wy < 0 ? -Math.PI / 2 : Math.PI / 2); ctx.scale(0.7, 0.7); wwHead(0, 0, wob * (i % 2 ? 1 : -1), '#ffd23f'); ctx.restore();
+  }
+  // a big gear turning on the roof
+  ctx.save(); ctx.translate(12, -32); ctx.rotate(now * (grind ? 3 : 0.6));
+  ctx.fillStyle = '#9aa3ad'; for (let i = 0; i < 8; i++) { ctx.rotate(Math.PI / 4); ctx.fillRect(-3, -14, 6, 6); }
+  ctx.beginPath(); ctx.arc(0, 0, 10, 0, 7); ctx.fill(); ctx.fillStyle = '#41454c'; ctx.beginPath(); ctx.arc(0, 0, 4, 0, 7); ctx.fill();
+  ctx.restore();
+  // three smokestacks at the back
+  for (const sy of [-30, 0, 30]) {
+    ctx.fillStyle = '#5a2a22'; ctx.beginPath(); ctx.arc(-62, sy, 13, 0, 7); ctx.fill();
+    ctx.fillStyle = brick; ctx.beginPath(); ctx.arc(-62, sy, 11, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#e8e2d0'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(-62, sy, 8.5, 0, 7); ctx.stroke();
+    ctx.fillStyle = '#141414'; ctx.beginPath(); ctx.arc(-62, sy, 6, 0, 7); ctx.fill();
+  }
+  // the cab, where you sit
+  ctx.fillStyle = hurt ? '#8f7c4a' : '#e8a91a'; ctx.beginPath(); ctx.roundRect(34, -40, 42, 80, 7); ctx.fill();
+  ctx.fillStyle = hurt ? '#a8905a' : '#f2c040'; ctx.beginPath(); ctx.roundRect(37, -37, 36, 74, 5); ctx.fill();
+  ctx.fillStyle = '#b8e4ff'; ctx.beginPath(); ctx.roundRect(66, -32, 6, 64, 2); ctx.fill();
+  ctx.save(); ctx.translate(52, 0); ctx.scale(1.6, 1.6); wwHead(0, 0, wob, '#ffd23f'); ctx.restore();
+  wwHead(46, -24, -wob, '#ffd23f'); wwHead(46, 24, wob, '#ffd23f');
+  ctx.fillStyle = Math.sin(now * 8) > 0 ? '#ff8a1e' : '#8a4a10'; ctx.beginPath(); ctx.arc(40, -34, 4, 0, 7); ctx.arc(40, 34, 4, 0, 7); ctx.fill(); // beacons
+  ctx.fillStyle = '#fff6b0'; ctx.fillRect(74, -38, 4, 8); ctx.fillRect(74, 30, 4, 8); // headlights
+  ctx.restore();
+  // sparks off the drum while it bites rock
+  if (t.chomp > 0.6 && Math.random() < 0.6) {
+    const fx = t.x + Math.cos(t.a) * 112 * MOVER_SC, fy = t.y - 6 + Math.sin(t.a) * 112 * MOVER_SC, side = (Math.random() - 0.5) * 170;
+    parts.push({ x: fx - Math.sin(t.a) * side, y: fy + Math.cos(t.a) * side, vx: (Math.random() - .5) * 200, vy: -80 - Math.random() * 120, life: 0.4, t: 0, c: Math.random() < 0.5 ? '#ffe14d' : '#d9a066', s: 2 + Math.random() * 3 });
+  }
+  const MX = vehHp('mover');
+  if (t.hp < MX) {
+    ctx.fillStyle = '#0008'; ctx.fillRect(t.x - 70, t.y - 140, 140, 9);
+    ctx.fillStyle = hurt ? '#ff8a3d' : '#9be35a'; ctx.fillRect(t.x - 70, t.y - 140, 140 * Math.max(0, t.hp) / MX, 9);
+  }
+}
+function drawMoverSmoke() {
+  for (const p of moverSmoke) {
+    const k = p.t / p.life;
+    ctx.fillStyle = p.dark ? `rgba(40,40,44,${0.55 * (1 - k)})` : `rgba(200,200,205,${0.45 * (1 - k)})`;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill();
+  }
+}
+// cracks and a little HP bar on a cliff block the Earth Mover is grinding
+function drawCliffDamage(cx, cy) {
+  const d = cliffDmg.get(cx + ',' + cy); if (!d) return;
+  const f = Math.min(1, d / CLIFF_HP), x = cx * CELL, y = cy * CELL;
+  ctx.fillStyle = `rgba(30,25,20,${0.35 * f})`; ctx.fillRect(x + 2, y + 2, CELL - 4, CELL - 4);
+  ctx.strokeStyle = 'rgba(20,15,10,0.8)'; ctx.lineWidth = 2;
+  for (let i = 0; i < Math.ceil(f * 5); i++) {
+    const sx = x + CELL * (0.15 + hash(cx, cy, 60 + i) * 0.7), sy = y + CELL * (0.15 + hash(cx, cy, 70 + i) * 0.5);
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + (hash(cx, cy, 80 + i) - 0.5) * 22, sy + 10); ctx.lineTo(sx + (hash(cx, cy, 85 + i) - 0.5) * 18, sy + 22); ctx.stroke();
+  }
+  ctx.fillStyle = '#0009'; ctx.fillRect(x + 8, y - 8, CELL - 16, 5);
+  ctx.fillStyle = '#ffb347'; ctx.fillRect(x + 8, y - 8, (CELL - 16) * (1 - f), 5);
+}
 // The war wagon: one drawing per level. Hull turns with t.a, the turret with t.ta.
 function wwHead(hx, hy, wob, helm) {
   ctx.fillStyle = '#5e3a1a'; ctx.beginPath(); ctx.arc(hx - 3, hy - 5 + wob, 2.5, 0, 7); ctx.arc(hx - 3, hy + 5 + wob, 2.5, 0, 7); ctx.fill();
@@ -4060,7 +4297,8 @@ function drawMate(m) {
 }
 
 // Camera zoom (< 1 = zoomed out). The world viewport is the screen size divided by ZOOM.
-const ZOOM = 0.82;
+let ZOOM = 0.82;
+const zoomGoal = () => riding() ? 0.62 : 0.82; // pull back while you drive the Earth Mover, so you can see around it
 const VW = () => W / ZOOM, VH = () => H / ZOOM;
 
 function draw() {
@@ -4211,7 +4449,7 @@ function draw() {
   }
   for (let cy = c0y; cy <= c1y; cy++) for (let cx = c0x; cx <= c1x; cx++) {
     const tr = terrain(cx, cy);
-    if (tr === T_CLIFF) sprites.push({ y: (cy + 1) * CELL - 1, f: () => drawCliff(cx, cy) });
+    if (tr === T_CLIFF) sprites.push({ y: (cy + 1) * CELL - 1, f: () => { drawCliff(cx, cy); drawCliffDamage(cx, cy); } });
   }
   for (const f of falling) sprites.push({ y: f.y, f: () => {
     const p = Math.min(1, (now - f.t0) / 0.7), e = p * p;
@@ -4226,7 +4464,7 @@ function draw() {
     ctx.font = '22px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('🪦', g.x, g.y);
     ctx.globalAlpha = 1;
   } });
-  for (const t of vehicles) sprites.push({ y: t.y, f: () => t.kind === 'harvester' ? drawHarvester(t) : t.kind === 'gunner' ? drawWarWagon(t) : drawTruck(t) });
+  for (const t of vehicles) sprites.push({ y: t.kind === 'mover' ? t.y + MOVER_R : t.y, f: () => t.kind === 'mover' ? drawMover(t) : t.kind === 'harvester' ? drawHarvester(t) : t.kind === 'gunner' ? drawWarWagon(t) : drawTruck(t) });
   for (const b of blasts) {
     if (b.t > FUSE_AT * 0.95) sprites.push({ y: b.fy + 2, f: () => drawDynamite(b) });
     for (const c of b.crew) sprites.push({ y: c.y, f: () => drawCrew(c, b) });
@@ -4262,10 +4500,11 @@ function draw() {
   player.logs = state.carry <= 0 ? 0 : Math.max(1, Math.ceil(Math.min(1, state.carry / cap()) * 6));
   const hurtFlash = now - hurtT < 0.15 ? '#d0453a' : null;
   const blink = now < invulnUntil && Math.floor(now * 12) % 2 === 0;
-  if (!blink) sprites.push({ y: player.y, f: () => drawBeaver(player, 1, hurtFlash) });
+  if (!blink && !riding()) sprites.push({ y: player.y, f: () => drawBeaver(player, 1, hurtFlash) }); // in the Earth Mover you're drawn in its cab
   sprites.sort((a, b) => a.y - b.y);
   for (const s of sprites) s.f();
 
+  drawMoverSmoke();
   for (const e of eagles) drawEagle(e);
   drawStormFx();
   drawWarFx();
@@ -4429,7 +4668,7 @@ function drawNight(camX, camY) {
   light(player.x, player.y, 210);
   for (const e of eagles) if (e.st !== 'circle') light(e.x, e.y - e.alt * 70, 60);
   for (const b of buddies) if (!isVehJob(b.job)) light(b.x, b.y, b.job === 'warrior' ? 110 : 80);
-  for (const t of vehicles) { light(t.x, t.y, t.kind === 'harvester' ? 130 : 100); light(t.x + Math.cos(t.a) * 90, t.y + Math.sin(t.a) * 90, 70); } // headlights
+  for (const t of vehicles) { const mv = t.kind === 'mover'; light(t.x, t.y, mv ? 280 : t.kind === 'harvester' ? 130 : 100); light(t.x + Math.cos(t.a) * (mv ? 220 : 90), t.y + Math.sin(t.a) * (mv ? 220 : 90), mv ? 140 : 70); } // headlights
   for (const m of state.females) if (m.st !== 'wild') light(m.x, m.y, 80);
   for (const d of allDams()) light(d.x, d.y, d.r + 60);
   for (const c of camps) if (c.hunters.length) light(c.x, c.y, 170 + Math.sin(now * 9) * 6); // campfire
@@ -4654,6 +4893,7 @@ function frame(t) {
   if (mapOpen) { drawMap(); requestAnimationFrame(frame); return; } // the world waits while you read the map
   if (gearMenuOpen) { requestAnimationFrame(frame); return; }        // and while you change gear
   update(dt);
+  ZOOM += (zoomGoal() - ZOOM) * Math.min(1, dt * 2.5);
   draw();
   drawJoystick();
   requestAnimationFrame(frame);
@@ -4662,5 +4902,5 @@ refreshUI();
 requestAnimationFrame(frame);
 
 // debug hook for testing
-window.__beaver = { vehStep, unlocked, assignVehicle, drawWarWagon, WW, wwTier, wwRange, buyVehUp, VUP, buyVehSize, crewOf, vehScale, foesNear, hitFoe, beasts, startStorm, endStorm, stormAt, stormCell, spawnBeast, fires, strikes, topples, windV, nurseries, nurserySpot, placeNursery, nurseryCost, damZone, isWater, setGearMenu, equipGear, equippedSum, vehCost, vehHp, truckBoost, buyVehUp, VUP, campOver, campDebt: () => campDebt, foundCamp, razeCamp, zombies, spawnHorde, spawnZombie, chests, openChest, GEAR, gearLv, jabDmg, buyGear, setMap, mapCell, vehicles, assignVehicle, harvDmg, blasted, blasts, blastSpot, placeBlast, byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, activeTrucks, cap, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
+window.__beaver = { riding, moverBlocked, moverGrind, cliffDmg, openCliff, MOVER_SPEED, CLIFF_HP, vehStep, unlocked, assignVehicle, drawWarWagon, WW, wwTier, wwRange, buyVehUp, VUP, buyVehSize, crewOf, vehScale, foesNear, hitFoe, beasts, startStorm, endStorm, stormAt, stormCell, spawnBeast, fires, strikes, topples, windV, nurseries, nurserySpot, placeNursery, nurseryCost, damZone, isWater, setGearMenu, equipGear, equippedSum, vehCost, vehHp, truckBoost, buyVehUp, VUP, campOver, campDebt: () => campDebt, foundCamp, razeCamp, zombies, spawnHorde, spawnZombie, chests, openChest, GEAR, gearLv, jabDmg, buyGear, setMap, mapCell, vehicles, assignVehicle, harvDmg, blasted, blasts, blastSpot, placeBlast, byState, nestHasRoom, hunters, camps, huntCamp, hitHunter, fireMusket, shots, activeTrucks, cap, findPath, clearLine, kitCap, kitDmg, eagles, eagleTerritory, canals, outposts, digCanal, placeOutpost, canalSpot, outpostSpot, damAt, assign, spawnMate, famSize, popCap, leavers, biome, terrain, isCliff, setBuddyMode, buddyIcons, state, player, buy, UPS, wasps, popNest, treeAt, hasNest, wolves, buddies, inSafeZone, hurtBeaver, killKit, graves };
 })();
