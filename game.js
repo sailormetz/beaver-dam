@@ -298,7 +298,7 @@ function grindBlocked(x, y, R) {
 }
 function updateGrinder(t, harvs, sp, fromP, dt) {
   const sc = vehScale(t), R = GRIND_BODY * sc, ca = Math.cos(player.a), sa = Math.sin(player.a);
-  if (fromP > 2400) { t.x = player.x + ca * 160; t.y = player.y + sa * 160; }
+  if (fromP > 2400) { t.x = player.x + ca * 160; t.y = player.y + sa * 160; if (grindBlocked(t.x, t.y, R)) { t.x = player.x; t.y = player.y; } t.nav = null; }
   // its spot: just past the harvester's cutter, or a little ahead of you
   const h = harvs[0], ahead = (h ? 115 * vehScale(h) + 62 * vehScale(h) : 70) + (riding() ? 120 : 0) + 34 * sc + 12;
   let tx = player.x + ca * ahead, ty = player.y + sa * ahead;
@@ -1127,6 +1127,8 @@ function makeVehicle(kind, kits, x, y) {
   return t;
 }
 syncVehicles();
+// Anyone currently out following/working (workers, warriors, or autonomous vehicles — everyone SLEEP/WORK governs).
+const hasActiveFam = () => !!(state.fam.worker || state.fam.warrior || vehicles.some(t => t.kind !== 'mover'));
 // Move one kit into a job ('worker' | 'warrior' | 'idle'). Takes an idle kit first, else one from the other job.
 function assign(job, dir) {
   if (isVehJob(job)) return vehStep(job, dir);
@@ -1137,15 +1139,16 @@ function assign(job, dir) {
   // prefer someone who's at home and healthy
   const pool = buddies.filter(b => b.job === from).sort((p, q) => (p.down - q.down) || (inSafeZone(q.x, q.y) - inSafeZone(p.x, p.y)));
   const b = pool[0]; if (!b) return;
-  const f = b.hp / maxHpOf(b);
+  const f = b.hp / maxHpOf(b), wake = dir > 0 && !hasActiveFam() && state.buddyMode === 'sleep';
   state.fam[from]--; state.fam[job]++;
   b.job = job; b.target = null; b.hp = f * maxHpOf(b);
+  if (wake) state.buddyMode = 'work';
   floatText(b.x, b.y - 30, job === 'warrior' ? '🗡️ warrior!' : job === 'worker' ? '🪓 worker!' : '🏠 resting', job === 'warrior' ? '#ffb3a0' : '#fff3a0', 13);
   refreshUI(); save();
 }
 
 // Crews only ever come from free (resting) kits: to crew a vehicle, free kits from other jobs with − first.
-const crewPool = () => buddies.filter(b => b.job === 'idle').sort((p, q) => (p.down - q.down) || (inSafeZone(q.x, q.y) - inSafeZone(p.x, p.y)));
+const crewPool = () => buddies.filter(b => b.job === 'idle').sort((p, q) => (p.down - q.down) || (inSafeZone(q.x, q.y) - inSafeZone(p.x, p.y)) || (Math.hypot(p.x - player.x, p.y - player.y) - Math.hypot(q.x - player.x, q.y - player.y)));
 const nag = (msg) => { if (now - lockNag > 1.5) { lockNag = now; floatText(player.x, player.y - 44, msg, '#ffd678', 15); } };
 const stepName = (kind, st) => kind === 'gunner' ? `Lv${st} ${WW[st].nm}` : kind === 'mover' ? 'the Earth Mover' : `size ${st} ${VEH[kind].nm}`;
 const vehLabel = kind => stepName(kind, vstep(kind) || unlocked(kind) || 1);
@@ -1169,12 +1172,22 @@ function vehStep(kind, d, quiet) {
   if (cur >= max) return nag(kind === 'gunner' ? `🪖 Lv${max} is the highest you've unlocked` : kind === 'mover' ? '🏭 The Earth Mover is already rolling' : `${V.ic} Size ${max} is the biggest you've unlocked (Lv${max * VEH_PER_SIZE + 1} grows it)`);
   const need = crewAdd(kind, cur), kits = crewPool().slice(0, need);
   if (kits.length < need) return nag(`🍼 ${stepName(kind, cur + 1)} needs ${need} more free kits (${state.fam.idle} free): tap − on another job first`);
+  const wake = kind !== 'mover' && !hasActiveFam() && state.buddyMode === 'sleep';
   for (const b of kits) { state.fam.idle--; state.fam[kind]++; }
   if (!t) {
-    // the Earth Mover rolls up to you and you climb in; the others start where their crew is
-    const mv = kind === 'mover', x = mv ? player.x : kits.reduce((a, b) => a + b.x, 0) / kits.length, y = mv ? player.y : kits.reduce((a, b) => a + b.y, 0) / kits.length;
+    // the Earth Mover rolls up to you and you climb in; the others start where their crew is (never inside a cliff)
+    const mv = kind === 'mover';
+    let x = mv ? player.x : kits.reduce((a, b) => a + b.x, 0) / kits.length;
+    let y = mv ? player.y : kits.reduce((a, b) => a + b.y, 0) / kits.length;
+    if (!mv) {
+      const bad = (px, py) => isCliff(Math.floor(px / CELL), Math.floor(py / CELL)) || (kind === 'grinder' && grindBlocked(px, py, GRIND_BODY));
+      if (bad(x, y) || Math.hypot(x - kits[0].x, y - kits[0].y) > 200) { x = kits[0].x; y = kits[0].y; }
+      if (bad(x, y)) { x = player.x; y = player.y; }
+    }
     t = makeVehicle(kind, kits, x, y); t.a = mv ? player.a : t.a; t.ta = t.a;
     if (mv && moverBlocked(t.x, t.y)) moverGrind(t, 999); // too tight a spot: it clears room for itself
+    else if (!mv) { cliffPush(t, 14); for (const b of t.kits) { b.x = t.x; b.y = t.y; } }
+    if (wake) state.buddyMode = 'work';
     if (!quiet) floatText(t.x, t.y - (mv ? 120 : 44), mv ? '🏭 EARTH MOVER ROLLS OUT! You\'re driving' : kind === 'gunner' ? `🪖 ${WW[1].nm.toUpperCase()} ROLLS OUT!` : kind === 'trucker' ? `🚚 TRUCK OUT! +${Math.round(truckBoost() * 100)}% carry` : kind === 'grinder' ? '⛏️ GRINDER OUT! Face a cliff to chew through it' : '🚜 HARVESTER OUT! Clears the way ahead', '#9be3ff', mv ? 22 : 18);
     if (mv) shake = Math.max(shake, 10);
     for (let i = 0; i < 12; i++) chip(t.x + (Math.random() - .5) * 50, t.y - 6, i % 2 ? '#d94c3a' : '#ffd23f');
@@ -1440,7 +1453,7 @@ function refreshKits(fs, capN) {
     }
     const V = VEH[k.j], max = unlocked(k.j), t = vehOut(k.j), st = t ? t.step : 0, ww = k.j === 'gunner';
     const now_ = st ? (ww ? `Lv${st} ${WW[st].nm}` : `size ${st}`) : 'parked';
-    row.querySelector('.kDs').textContent = !max ? `build it first (Vehicles below)` : k.j === 'mover' ? (st ? 'rolling · you\'re driving' : `parked · needs ${V.kits} free kits`) : `${now_}${t && t.down ? ' (repairing)' : ''} · ${ww ? `up to Lv${max}` : `up to size ${max}`}${st < max ? ` · next step ${crewAdd(k.j, st)} kits` : ''}`;
+    row.querySelector('.kDs').textContent = !max ? `build it first (Vehicles below)` : k.j === 'mover' ? (st ? 'rolling · you\'re driving' : `parked · needs ${V.kits} free kits`) : `${now_}${t && t.down ? ' (repairing)' : t && state.buddyMode === 'sleep' ? ' (sleeping)' : ''} · ${ww ? `up to Lv${max}` : `up to size ${max}`}${st < max ? ` · next step ${crewAdd(k.j, st)} kits` : ''}`;
     row.querySelector('[data-d="-1"]').disabled = !st;
     row.querySelector('[data-d="1"]').disabled = !max || st >= max || free < crewAdd(k.j, st);
   }
@@ -1455,7 +1468,7 @@ function refreshVeh(safeNow) {
     el.querySelector('.vNm').innerHTML = `${V.nm[0].toUpperCase() + V.nm.slice(1)} ${!max ? '<i>not built</i>' : ww ? `<i>Lv${max} ${WW[max].nm} · ${wwStep(l)}/10</i>` : mv ? '' : `<i>Lv${l} · size ${max}</i>`}`;
     el.querySelector('.vDs').textContent = !max ? (mv ? `A factory on wheels. You ride inside and steer; it rolls at its own speed, flattens every tree into a hopper 10× your pouch and grinds through cliffs (about 3s a block). Doesn't fight. ${fmt(VEH.mover.hp)} HP. Crew of 100.` : ww ? `Drives beside you and blasts every foe in range. 10 levels, each a new machine (Humvee → Starbreaker) needing 6 more kits; 10 upgrades per level to reach the next.` : v.kind === 'grinder' ? `Runs in front of the harvester (or you) and grinds up any cliff its drum is pressed against: face a cliff to chew through it. Rubble stays open for good. Never touches trees or foes. Lv1–100: a size every 10 levels, wider and faster; each size needs 4 more kits.` : v.kind === 'trucker' ? `Follows you and multiplies your pouch. Grows a size every 10 levels; each size needs twice the crew (${V.kits}, ${V.kits * 2}, ${V.kits * 4}…).` : `Drives ahead of you and mows down trees. Grows a size every 10 levels; each size needs twice the crew (${V.kits}, ${V.kits * 2}, ${V.kits * 4}…).`)
       : t ? `${t.kits.length} kits aboard · ${v.what(st)}` : `Parked · + sends it out (${crewAdd(v.kind, 0)} free kits)`;
-    el.querySelector('.vSt').textContent = !max ? '' : t ? (t.down ? '🔧 repairing' : '✅ out') : '🅿️ parked';
+    el.querySelector('.vSt').textContent = !max ? '' : t ? (t.down ? '🔧 repairing' : !mv && state.buddyMode === 'sleep' ? '💤 sleeping' : '✅ out') : '🅿️ parked';
     const stepEl = el.querySelector('.vStep');
     stepEl.style.display = max ? '' : 'none';
     stepEl.querySelector('b').textContent = !t ? '🅿️ Parked' : ww ? `Lv${st} ${WW[st].nm}` : mv ? '🏭 Rolling' : `Size ${st}`;
@@ -4660,10 +4673,10 @@ function edgeArrow(wx, wy, col, name, urgent, size, alpha = 1) {
 }
 
 // ---------- buddy command buttons at the dam ----------
-// buttons under every dam: SLEEP / WORK for the family (once you have workers or warriors),
+// buttons under every dam: SLEEP / WORK for the family (whenever workers, warriors or vehicles are out),
 // and UPGRADES below them, which opens the Family & Upgrades panel
 function buddyIcons() {
-  const out = [], fam = state.fam.worker || state.fam.warrior;
+  const out = [], fam = hasActiveFam();
   for (const d of allDams()) {
     if (fam) out.push(
       { mode: 'sleep', x: d.x - 30, y: d.y + 66, ic: '💤', lbl: 'SLEEP' },
