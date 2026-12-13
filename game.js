@@ -697,7 +697,7 @@ const isVehJob = j => j === 'trucker' || j === 'harvester' || j === 'gunner' || 
 // The Earth Mover: a factory on wheels crewed by 100 kits. You ride inside and steer; it rolls at its own fixed
 // speed (Zoomies and a heavy load don't change it), flattens every tree it touches into its hopper and grinds
 // through cliffs, which have HP only it can wear down (about 3s a block). It crushes foes under its wheels.
-const MOVER_SPEED = 130, MOVER_TURN = 2.6, MOVER_R = 104, MOVER_SC = 1.25; // px/s, rad/s, body radius against cliffs, drawing scale
+const MOVER_SPEED = 200, MOVER_TURN = 2.6, MOVER_R = 104, MOVER_SC = 1.25; // px/s, rad/s, body radius against cliffs, drawing scale
 const CLIFF_HP = 100, MOVER_CLIFF_DPS = 34;                 // a block lasts CLIFF_HP / MOVER_CLIFF_DPS ≈ 2.9s
 const MOVER_CRUSH = 400, MOVER_HOPPER = 10;                 // crush dmg/s; hopper = 10 × your pouch (at least 50K)
 const cliffDmg = new Map();                                 // 'cx,cy' → damage taken (not saved: a half-eaten block heals on reload)
